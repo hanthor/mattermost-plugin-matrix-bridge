@@ -137,7 +137,7 @@ const portrait = (key) => readFileSync(join(here, 'avatars', `${key}.jpg`));
 
 // ---------- Demo people: portraits and names ----------
 
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.E2E_CHROMIUM ? {executablePath: process.env.E2E_CHROMIUM} : {});
 
 /** Renders a demo "image attachment" to PNG. */
 async function renderPNG({text, subtitle = '', color, width = 256, height = 256}) {
