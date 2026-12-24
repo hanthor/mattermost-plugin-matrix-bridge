@@ -203,6 +203,23 @@ func TestAThirdPersonNeverSeesAConversationOfTwo(t *testing.T) {
 	assert.Equal(t, "!two:elsewhere", p.roomIDForChannel(private.Id), "the conversation of two goes on as before")
 }
 
+// Someone whose accounts are linked can be let into the Matrix room of a private
+// conversation; that must not open the channel to them in Mattermost.
+func TestJoiningTheRoomWithALinkedAccountDoesNotOpenTheChannel(t *testing.T) {
+	p, hs, _, w := matrixDMFixture(t)
+	require.NoError(t, p.kvstore.Set(dmConsentKeyPrefix+"mm-ada", []byte("1")))
+	hs.people = []string{"@alice:elsewhere", adaAccount}
+	require.NoError(t, p.processMatrixEvent(inviteTo("!two:elsewhere", adaAccount, "@alice:elsewhere", true)))
+	channel := w.only(t)
+	_, err := p.identity().linkAccounts("mm-bob", "@bob:elsewhere")
+	require.NoError(t, err)
+
+	bob := "@bob:elsewhere"
+	require.NoError(t, p.processMatrixEvent(MatrixEvent{Type: "m.room.member", EventID: "$join", RoomID: "!two:elsewhere", Sender: bob, StateKey: &bob, Content: map[string]any{"membership": "join"}}))
+	assert.False(t, w.members[channel.Id+" mm-bob"])
+	assert.True(t, w.members[channel.Id+" mm-ada"])
+}
+
 func TestTurningDirectMessagesOffEndsTheConversationForBothSides(t *testing.T) {
 	p, hs, _, w := matrixDMFixture(t)
 	_, err := p.DirectMessages("mm-ada", "on")

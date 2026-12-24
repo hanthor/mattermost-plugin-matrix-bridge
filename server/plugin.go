@@ -59,7 +59,8 @@ type Plugin struct {
 	roomMembershipCache *Cache
 
 	// dmMu guards the lists of direct message invitations waiting for an answer.
-	dmMu sync.Mutex
+	dmMu     sync.Mutex
+	dmOpenMu sync.Mutex // one direct conversation is opened at a time
 
 	// pollMu serialises changes to a poll's votes on this node.
 	pollMu sync.Mutex

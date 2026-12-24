@@ -107,6 +107,15 @@ func (b *MatrixToMattermostBridge) ensureUserInChannel(userID, channelID string)
 
 // addUserToChannel adds a user to a Mattermost channel
 func (b *MatrixToMattermostBridge) addUserToChannel(userID, channelID string) error {
+	// A conversation of two stays one: someone with a linked account who joins
+	// its room must not get to read the channel in Mattermost.
+	if mark, _ := b.kvstore.Get(dmBridgedKeyPrefix + channelID); len(mark) > 0 {
+		if user, appErr := b.API.GetUser(userID); appErr != nil || !user.IsRemote() {
+			b.logger.LogInfo("Not adding a Mattermost account to a private conversation because of a Matrix join", "user_id", userID, "channel_id", channelID)
+			return nil
+		}
+	}
+
 	// Ensure user is in the team first
 	if err := b.addUserToChannelTeam(userID, channelID); err != nil {
 		return errors.Wrap(err, "failed to add user to team")

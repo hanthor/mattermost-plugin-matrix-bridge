@@ -206,6 +206,9 @@ func (p *Plugin) openMatrixDM(userID string, req pendingDM) (string, error) {
 	if bridge == nil || p.matrixToMattermostBridge == nil {
 		return "", errors.New("the bridge is not ready")
 	}
+	// Several people may accept the same group conversation at once.
+	p.dmOpenMu.Lock()
+	defer p.dmOpenMu.Unlock()
 
 	// A room that is already bridged is a group conversation another person in
 	// it opened: join them there.
@@ -500,6 +503,8 @@ func (p *Plugin) StartMatrixDM(userID, matrixUserID string) (string, error) {
 		return "", errors.New("that is your own Matrix account")
 	}
 
+	p.dmOpenMu.Lock()
+	defer p.dmOpenMu.Unlock()
 	channelID, err := p.conversationChannel(userID, matrixUserID, false)
 	if err != nil {
 		return "", err
