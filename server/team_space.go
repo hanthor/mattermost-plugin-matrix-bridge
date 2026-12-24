@@ -1,6 +1,9 @@
 package main
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/mattermost/mattermost/server/public/plugin"
 
@@ -54,23 +57,57 @@ func (p *Plugin) UserHasJoinedTeam(_ *plugin.Context, teamMember *model.TeamMemb
 	}
 }
 
-// UserHasLeftTeam takes the person's account out of the team's space.
+// UserHasLeftTeam takes the person's account out of the team's space and rooms.
+// Mattermost removes the person from the team's channels without announcing
+// each one, so without this they would keep reading along in Matrix.
 func (p *Plugin) UserHasLeftTeam(_ *plugin.Context, teamMember *model.TeamMember, _ *model.User) {
 	defer func() { _ = recover() }()
 	user := p.bridgedTeamPerson(teamMember)
 	if user == nil {
 		return
 	}
-	spaceID := p.teamSpaceID(teamMember.TeamId)
-	if spaceID == "" {
-		return
-	}
 	matrixUserID, ok := lookupBridgeAccount(p.kvstore, user.Id)
 	if !ok {
 		return
 	}
-	if err := p.matrixClient.LeaveRoomAsUser(spaceID, matrixUserID); err != nil {
-		p.logger.LogDebug("Could not take a person out of their team's space", "error", err, "space_id", spaceID)
+	rooms := p.teamRooms(teamMember.TeamId)
+	if spaceID := p.teamSpaceID(teamMember.TeamId); spaceID != "" {
+		rooms = append(rooms, spaceID)
 	}
-	p.forgetRoomMembership(user.Id, spaceID)
+	for _, roomID := range rooms {
+		members, err := p.matrixClient.JoinedMembers(roomID)
+		if err == nil && !slices.Contains(members, matrixUserID) {
+			continue
+		}
+		if err := p.matrixClient.LeaveRoomAsUser(roomID, matrixUserID); err != nil {
+			p.logger.LogWarn("Could not take a person who left the team out of a room", "error", err, "room_id", roomID, "user_id", user.Id)
+			continue
+		}
+		p.forgetRoomMembership(user.Id, roomID)
+	}
+}
+
+// teamRooms returns the rooms of a team's bridged channels.
+func (p *Plugin) teamRooms(teamID string) []string {
+	var rooms []string
+	for page := 0; ; page++ {
+		keys, err := p.kvstore.ListKeysWithPrefix(page, 200, kvstore.KeyPrefixChannelMapping)
+		if err != nil {
+			p.logger.LogWarn("Could not list the bridged channels of a team", "error", err, "team_id", teamID)
+			return rooms
+		}
+		for _, key := range keys {
+			channelID := strings.TrimPrefix(key, kvstore.KeyPrefixChannelMapping)
+			channel, appErr := p.API.GetChannel(channelID)
+			if appErr != nil || channel == nil || channel.TeamId != teamID {
+				continue
+			}
+			if roomID := p.roomIDForChannel(channelID); roomID != "" {
+				rooms = append(rooms, roomID)
+			}
+		}
+		if len(keys) < 200 {
+			return rooms
+		}
+	}
 }

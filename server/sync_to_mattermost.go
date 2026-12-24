@@ -182,6 +182,9 @@ func (b *MatrixToMattermostBridge) syncMatrixMessageToMattermost(event MatrixEve
 	if isPoll {
 		post.Props[pollPostProp] = true
 	}
+	if isMatrixEmote(event.Content) && len(parts) == 1 {
+		setEmote(post, mattermostContent)
+	}
 
 	// Create the post in Mattermost
 	createdPost, appErr := b.API.CreatePost(post)
@@ -243,7 +246,10 @@ func (b *MatrixToMattermostBridge) handleMatrixMessageEdit(event MatrixEvent, ch
 	}
 
 	// Update the post content (allow empty content - user may have deleted all text)
-	post.Message = truncateForMattermost(b.convertMatrixToMattermost(newContent), maxPostRunes)
+	post.Message = truncateForMattermost(b.convertMatrixToMattermost(newContent), maxPostRunes-2)
+	if post.Type == model.PostTypeMe && post.Message != "" {
+		setEmote(post, post.Message)
+	}
 	post.EditAt = event.Timestamp
 
 	// Update the post
@@ -265,6 +271,15 @@ func (b *MatrixToMattermostBridge) syncMatrixFileToMattermost(event MatrixEvent,
 	if !exists {
 		b.logger.LogWarn("Matrix file message missing body field", "event_id", event.EventID)
 		return nil
+	}
+	// With a separate file name, the body is a caption.
+	caption := ""
+	if filename, _ := event.Content["filename"].(string); filename != "" {
+		if filename != body {
+			caption = b.rewriteLinksToMattermost(b.convertMatrixToMattermost(b.extractMatrixMessageContent(event)))
+			caption = truncateForMattermost(caption, maxPostRunes)
+		}
+		body = filename
 	}
 
 	// Files in encrypted rooms carry their location and key in "file".
@@ -310,40 +325,13 @@ func (b *MatrixToMattermostBridge) syncMatrixFileToMattermost(event MatrixEvent,
 		return errors.Wrap(appErr, "failed to upload file to Mattermost")
 	}
 
-	// Check if this is a threaded message (reply)
-	var rootID string
-	if relatesTo, exists := event.Content["m.relates_to"].(map[string]any); exists {
-		// Check for Matrix reply structure (m.in_reply_to)
-		if inReplyTo, hasInReplyTo := relatesTo["m.in_reply_to"].(map[string]any); hasInReplyTo {
-			if parentEventID, hasEventID := inReplyTo["event_id"].(string); hasEventID {
-				// Find the Mattermost post ID for this Matrix event
-				if mattermostPostID := b.getPostIDFromMatrixEvent(parentEventID, channelID); mattermostPostID != "" {
-					rootID = mattermostPostID
-					b.logger.LogDebug("Found Matrix file reply, setting root ID", "matrix_event_id", event.EventID, "parent_event_id", parentEventID, "mattermost_root_id", rootID)
-				} else {
-					b.logger.LogDebug("Matrix file reply parent not found in Mattermost", "matrix_event_id", event.EventID, "parent_event_id", parentEventID)
-				}
-			}
-		}
-		// Also check for thread relation (m.thread) as fallback
-		if rootID == "" {
-			if relType, exists := relatesTo["rel_type"].(string); exists && relType == "m.thread" {
-				if parentEventID, exists := relatesTo["event_id"].(string); exists {
-					// Find the Mattermost post ID for this Matrix event
-					if mattermostPostID := b.getPostIDFromMatrixEvent(parentEventID, channelID); mattermostPostID != "" {
-						rootID = mattermostPostID
-						b.logger.LogDebug("Found Matrix file thread, setting root ID", "matrix_event_id", event.EventID, "parent_event_id", parentEventID, "mattermost_root_id", rootID)
-					}
-				}
-			}
-		}
-	}
+	rootID := b.fileThreadRoot(event, channelID)
 
-	// Create Mattermost post with file attachment (no message text needed)
+	// The post carries the caption, if any
 	post := &model.Post{
 		UserId:    mattermostUserID,
 		ChannelId: channelID,
-		Message:   "", // Empty message - like chess, the file attachment speaks for itself
+		Message:   caption,
 		CreateAt:  event.Timestamp,
 		RootId:    rootID,
 		RemoteId:  &b.remoteID,
@@ -369,6 +357,33 @@ func (b *MatrixToMattermostBridge) syncMatrixFileToMattermost(event MatrixEvent,
 
 	b.logger.LogDebug("Successfully synced Matrix file to Mattermost", "matrix_event_id", event.EventID, "mattermost_post_id", createdPost.Id, "filename", body, "file_id", uploadedFileInfo.Id)
 	return nil
+}
+
+// fileThreadRoot is the root post of the thread a file was sent in, or "".
+// Mattermost accepts only the first post of a thread as its root.
+func (b *MatrixToMattermostBridge) fileThreadRoot(event MatrixEvent, channelID string) string {
+	relatesTo, _ := event.Content["m.relates_to"].(map[string]any)
+	var parents []string
+	if inReplyTo, ok := relatesTo["m.in_reply_to"].(map[string]any); ok {
+		if id, _ := inReplyTo["event_id"].(string); id != "" {
+			parents = append(parents, id)
+		}
+	}
+	if relType, _ := relatesTo["rel_type"].(string); relType == "m.thread" {
+		if id, _ := relatesTo["event_id"].(string); id != "" {
+			parents = append(parents, id)
+		}
+	}
+	for _, parent := range parents {
+		postID := b.getPostIDFromMatrixEvent(parent, channelID)
+		if postID == "" {
+			postID = b.getPostIDFromRelatedMatrixEvent(parent, channelID)
+		}
+		if postID != "" {
+			return b.getThreadRootFromPostID(postID)
+		}
+	}
+	return ""
 }
 
 // syncMatrixReactionToMattermost handles syncing Matrix reactions to Mattermost

@@ -52,4 +52,32 @@ func TestMASWithMattermostAsProvider(t *testing.T) {
 		assert.Equal(t, "@ada:"+masServerName, gjson.Get(login, "user_id").Str)
 		capabilities.Verify(t, "mirror.sso_mattermost", gjson.Get(login, "user_id").Str == "@ada:"+masServerName)
 	})
+
+	t.Run("nobody has to do any of that by hand", func(t *testing.T) {
+		// Grace only ever joins a bridged channel. The bridge, set up with MAS
+		// admin access, makes the account and links it.
+		grace, _, err := stack.MMAdmin.CreateUser(ctx, &model.User{Username: "grace", Email: "grace@example.com", Password: dexUserPass})
+		require.NoError(t, err)
+		team := stack.mm.CreateTeam(t, ctx, stack.MMAdmin, "mas")
+		_, _, err = stack.MMAdmin.AddTeamMember(ctx, team.Id, grace.Id)
+		require.NoError(t, err)
+		channel, _, err := stack.MMAdmin.CreateChannel(ctx, &model.Channel{TeamId: team.Id, Name: "sso", DisplayName: "SSO", Type: model.ChannelTypeOpen})
+		require.NoError(t, err)
+		_, _, err = stack.MMAdmin.AddChannelMember(ctx, channel.Id, grace.Id)
+		require.NoError(t, err)
+		graceClient := model.NewAPIv4Client(stack.mm.URL)
+		_, _, err = graceClient.Login(ctx, "grace", dexUserPass)
+		require.NoError(t, err)
+		_, _, err = graceClient.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: "Hello from Grace"})
+		require.NoError(t, err)
+
+		WaitFor(t, bridgeTimeout, "the bridge to make and link @grace", func() bool {
+			return stack.mm.QuerySQL(t, "SELECT count(*) FROM pluginkeyvaluestore WHERE pkey = 'mirror_account_"+grace.Id+"' AND convert_from(pvalue, 'UTF8') LIKE '%mas_mattermost_linked%'") == "1"
+		})
+		loginToken := walkMatrixSSO(t, stack, "grace@example.com")
+		body, _ := json.Marshal(map[string]any{"type": "m.login.token", "token": loginToken})
+		res, err := client.Post(stack.MASBase+"/_matrix/client/v3/login", "application/json", bytes.NewReader(body))
+		require.NoError(t, err)
+		assert.Equal(t, "@grace:"+masServerName, gjson.Get(readBody(t, res), "user_id").Str)
+	})
 }

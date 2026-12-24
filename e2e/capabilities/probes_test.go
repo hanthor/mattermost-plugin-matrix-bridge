@@ -21,7 +21,7 @@ var verifyCall = regexp.MustCompile(`capabilities\.Verify\(t, "([^"]+)"`)
 // Each must be a recorded gap: a feature is never supported without a probe.
 var notProbed = map[string]string{
 	"calls.media":      "audio and video relay is not planned; there is no behavior to observe",
-	"calls.recordings": "needs the Mattermost Calls plugin and a recorded call, which the stack does not run",
+	"calls.recordings": "needs a recorded call, which takes a license and the calls-offloader recording service",
 }
 
 func TestEveryCapabilityIsProbedByATest(t *testing.T) {

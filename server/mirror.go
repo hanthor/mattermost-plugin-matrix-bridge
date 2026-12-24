@@ -66,6 +66,10 @@ type mirrorAccount struct {
 	// shared identity provider.
 	MASUserID string `json:"mas_user_id,omitempty"`
 	MASLinked bool   `json:"mas_linked,omitempty"`
+	// MASMattermostLinked is set once the account is linked to the person's
+	// Mattermost user ID, which is who they are when Mattermost itself is the
+	// identity provider.
+	MASMattermostLinked bool `json:"mas_mattermost_linked,omitempty"`
 }
 
 type mirrorStore struct {
@@ -298,6 +302,23 @@ func (b *MattermostToMatrixBridge) ensureAccount(userID string) (string, error) 
 	return b.CreateOrGetGhostUser(userID)
 }
 
+// setSharedMirrorPassword applies mirror_mode_password to a new account.
+// Synapse ignores a password in an application service's registration, so the
+// admin API has to set it.
+func (b *MattermostToMatrixBridge) setSharedMirrorPassword(matrixUserID, password string) {
+	if password == "" {
+		return
+	}
+	token := b.configGetter.getConfiguration().MatrixAdminToken
+	if token == "" {
+		b.logger.LogWarn("mirror_mode_password needs the Matrix admin token on Synapse; the new account may have no password", "matrix_user_id", matrixUserID)
+		return
+	}
+	if err := b.matrixClient.SetUserPasswordAsAdmin(token, matrixUserID, password); err != nil {
+		b.logger.LogWarn("Could not set the shared password of a mirrored account", "error", err, "matrix_user_id", matrixUserID)
+	}
+}
+
 // ensureMirrorAccount creates the mirror account of a user, handling the
 // cases where the natural localpart is not free.
 func (b *MattermostToMatrixBridge) ensureMirrorAccount(userID string) (string, error) {
@@ -357,6 +378,7 @@ func (b *MattermostToMatrixBridge) ensureMirrorAccount(userID string) (string, e
 			return "", err
 		}
 		recordAccountMode(b.kvstore, accountModeMirror)
+		b.setSharedMirrorPassword(matrixUserID, password)
 		b.provisionMAS(user, acct)
 		b.metrics.RecordGhostUserCreated()
 		b.logger.LogInfo("Created mirror account", "mattermost_user_id", userID, "matrix_user_id", matrixUserID, "collision", acct.Collision)
@@ -394,7 +416,18 @@ func (b *MattermostToMatrixBridge) provisionMAS(user *model.User, acct *mirrorAc
 		}
 		acct.MASUserID, changed = id, true
 	}
-	if !acct.MASLinked && cfg.MASUpstreamProviderID != "" && user.AuthService == openIDService && user.AuthData != nil && *user.AuthData != "" {
+	hasSubject := user.AuthService == openIDService && user.AuthData != nil && *user.AuthData != ""
+	// Without a subject from a shared provider the only login that can lead to
+	// this account is Mattermost's own (docs/MAS_SETUP.md, Mattermost as the
+	// provider). With any other provider nobody has this subject.
+	if !hasSubject && !acct.MASMattermostLinked && cfg.MASUpstreamProviderID != "" {
+		if err := client.LinkUpstream(ctx, acct.MASUserID, cfg.MASUpstreamProviderID, user.Id, user.Email); err != nil {
+			b.logger.LogWarn("Could not link the mirror account to the Mattermost account in MAS", "error", err, "matrix_user_id", acct.MatrixUserID)
+		} else {
+			acct.MASMattermostLinked, changed = true, true
+		}
+	}
+	if !acct.MASLinked && cfg.MASUpstreamProviderID != "" && hasSubject {
 		if err := client.LinkUpstream(ctx, acct.MASUserID, cfg.MASUpstreamProviderID, *user.AuthData, user.Email); err != nil {
 			b.logger.LogWarn("Could not link the mirror account to the identity provider in MAS", "error", err, "matrix_user_id", acct.MatrixUserID)
 		} else {

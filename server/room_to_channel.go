@@ -2,10 +2,10 @@ package main
 
 import (
 	"fmt"
-	"regexp"
-	"strings"
 
 	"github.com/mattermost/mattermost/server/public/model"
+
+	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/command"
 )
 
 // With a team set in **Create Channels for Invited Rooms**, inviting the bridge
@@ -14,23 +14,6 @@ import (
 // linked to a Mattermost account, that person becomes the channel's admin.
 
 const channelCreatorBotUsername = "matrix-bridge-channels"
-
-var nonNameCharacters = regexp.MustCompile(`[^a-z0-9]+`)
-
-// channelNameFor makes a Mattermost channel name from a room name.
-func channelNameFor(roomName, roomID string) string {
-	name := strings.Trim(nonNameCharacters.ReplaceAllString(strings.ToLower(roomName), "-"), "-")
-	if name == "" {
-		name = "matrix-" + strings.Trim(nonNameCharacters.ReplaceAllString(strings.ToLower(strings.SplitN(roomID, ":", 2)[0]), "-"), "-")
-	}
-	if len(name) > 56 {
-		name = strings.Trim(name[:56], "-")
-	}
-	if len(name) < 2 {
-		name += "-room"
-	}
-	return name
-}
 
 // createChannelForRoom handles the bot being invited to a room: it makes and
 // bridges a channel when the setting is on and the inviter may. It reports
@@ -77,7 +60,7 @@ func (p *Plugin) createChannelForRoom(event MatrixEvent) bool {
 	if overview, err := p.matrixClient.GetRoomOverview(event.RoomID); err == nil {
 		roomName = overview.Name
 	}
-	base := channelNameFor(roomName, event.RoomID)
+	base := command.ChannelNameFor(roomName, event.RoomID)
 	display := roomName
 	if display == "" {
 		display = base

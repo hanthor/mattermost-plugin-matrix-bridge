@@ -114,7 +114,7 @@ func TestMirrorAccountIsCreatedInMASAndLinkedToTheIdentityProvider(t *testing.T)
 	assert.True(t, acct.MASLinked)
 }
 
-func TestPeopleWhoDoNotSignInWithOpenIDAreCreatedButNotLinked(t *testing.T) {
+func TestPeopleWhoDoNotSignInWithOpenIDAreLinkedByTheirMattermostID(t *testing.T) {
 	hs := newFakeSynapse(t)
 	masServer := newFakeMASServer(t)
 	bob := &model.User{Id: "mm-bob", Username: "bob", AuthService: ""}
@@ -125,10 +125,12 @@ func TestPeopleWhoDoNotSignInWithOpenIDAreCreatedButNotLinked(t *testing.T) {
 	require.NoError(t, err)
 	users, links := masServer.snapshot()
 	assert.Contains(t, users, "bob")
-	assert.Empty(t, links, "there is no identity-provider subject to link")
+	require.Len(t, links, 1)
+	assert.Equal(t, "mm-bob", links[0]["subject"], "who they are when Mattermost is the identity provider")
 	acct, _ := newMirrorStore(p.kvstore).Account("mm-bob")
 	assert.NotEmpty(t, acct.MASUserID)
-	assert.False(t, acct.MASLinked)
+	assert.True(t, acct.MASMattermostLinked)
+	assert.False(t, acct.MASLinked, "a later switch to OpenID Connect still links the real subject")
 }
 
 func TestMASBeingDownDoesNotStopAccountCreationAndIsRetried(t *testing.T) {

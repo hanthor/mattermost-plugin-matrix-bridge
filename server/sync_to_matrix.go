@@ -216,7 +216,7 @@ func (b *MattermostToMatrixBridge) createPostInMatrix(post *model.Post, matrixRo
 
 	// Create Matrix message content structure
 	messageContent := map[string]any{
-		"msgtype": "m.text",
+		"msgtype": matrixMsgType(post),
 		"body":    plainText,
 	}
 
@@ -288,6 +288,7 @@ func (b *MattermostToMatrixBridge) createPostInMatrix(post *model.Post, matrixRo
 	messageRequest := matrix.MessageRequest{
 		RoomID:        matrixRoomID,
 		GhostUserID:   matrixUserID, // This can be either ghost or real user
+		MsgType:       matrixMsgType(post),
 		Message:       finalPlainText,
 		HTMLMessage:   finalHTMLContent,
 		ThreadEventID: threadEventID,
@@ -367,7 +368,7 @@ func (b *MattermostToMatrixBridge) updatePostInMatrix(post *model.Post, matrixRo
 
 	// Create Matrix message content structure
 	messageContent := map[string]any{
-		"msgtype": "m.text",
+		"msgtype": matrixMsgType(post),
 		"body":    plainText,
 	}
 
@@ -442,7 +443,7 @@ func (b *MattermostToMatrixBridge) updatePostInMatrix(post *model.Post, matrixRo
 	}
 
 	// Send edit as ghost user with proper HTML formatting support
-	_, err = sender.EditMessageAsGhost(matrixRoomID, eventID, finalPlainText, finalHTMLContent, ghostUserID)
+	_, err = sender.EditMessageAsGhost(matrixRoomID, eventID, finalPlainText, finalHTMLContent, ghostUserID, matrixMsgType(post))
 	if err != nil {
 		return errors.Wrap(err, "failed to edit message as ghost user")
 	}

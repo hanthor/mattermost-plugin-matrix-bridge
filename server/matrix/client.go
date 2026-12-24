@@ -267,6 +267,7 @@ type FileAttachment struct {
 type MessageRequest struct {
 	RoomID         string           `json:"room_id"`           // Required: Matrix room ID
 	GhostUserID    string           `json:"ghost_user_id"`     // Required: Ghost user ID to send as
+	MsgType        string           `json:"msgtype"`           // Optional: message type of the text, m.text when empty
 	Message        string           `json:"message"`           // Optional: Plain text message content
 	HTMLMessage    string           `json:"html_message"`      // Optional: HTML formatted message content
 	ThreadEventID  string           `json:"thread_event_id"`   // Optional: Event ID to thread/reply to
@@ -432,6 +433,25 @@ func (c *Client) WhoAmI(token string) (string, error) {
 		return "", errors.Wrap(err, "failed to parse whoami response")
 	}
 	return out.UserID, nil
+}
+
+// CanActAs reports whether the homeserver lets the application service act for
+// an account, which depends on the namespaces in its registration.
+func (c *Client) CanActAs(userID string) bool {
+	req, err := http.NewRequest(http.MethodGet, c.serverURL+"/_matrix/client/v3/account/whoami", nil)
+	if err != nil {
+		return false
+	}
+	c.authorize(req, userID)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out struct {
+		UserID string `json:"user_id"`
+	}
+	return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&out) == nil && out.UserID == userID
 }
 
 // ServerDomain returns the Matrix server name this client builds user IDs

@@ -246,7 +246,7 @@
                 "key": "mirror_mode_password",
                 "display_name": "Mirror Mode Shared Password (legacy)",
                 "type": "text",
-                "help_text": "Not recommended. When empty, mirrored Matrix accounts are created without any credentials and people claim them with /matrix claim or shared login. When set, every mirrored account gets this one password.",
+                "help_text": "Not recommended. When empty, mirrored Matrix accounts are created without any credentials and people claim them with /matrix claim or shared login. When set, every newly mirrored account gets this one password (on Synapse this needs the Matrix Admin Token).",
                 "placeholder": "",
                 "default": "",
                 "secret": true

@@ -258,7 +258,7 @@ func (suite *MatrixClientTestSuite) testMessageOperations() {
 		// Edit the message
 		newMessage := "Edited message content"
 		newHTMLMessage := "<p>Edited <em>message</em> content</p>"
-		editResponse, err := suite.client.EditMessageAsGhost(roomID, response.EventID, newMessage, newHTMLMessage, ghostUser.UserID)
+		editResponse, err := suite.client.EditMessageAsGhost(roomID, response.EventID, newMessage, newHTMLMessage, ghostUser.UserID, "m.text")
 		require.NoError(suite.T(), err, "Should edit message")
 		assert.NotEmpty(suite.T(), editResponse.EventID, "Edit event ID should not be empty")
 

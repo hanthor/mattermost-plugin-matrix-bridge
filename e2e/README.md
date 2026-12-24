@@ -35,6 +35,7 @@ Useful variables:
 | `E2E_PLUGIN_BUNDLE` | Path to a plugin `.tar.gz`; defaults to the newest file in `../dist`. |
 | `E2E_MATTERMOST_IMAGE` | Mattermost image, default `mattermost/mattermost-enterprise-edition:12.1.0`. |
 | `E2E_POSTGRES_IMAGE` | Postgres image, default `postgres:16-alpine`. |
+| `E2E_MAILPIT_IMAGE` | Mail server for the email test, default `axllent/mailpit:v1.27`. |
 | `E2E_MM_LICENSE` | Optional Mattermost license; enables Shared Channels (Connected Workspaces). |
 | `COMPLEMENT_ALWAYS_PRINT_SERVER_LOGS` | Print homeserver logs after each test. |
 
@@ -45,7 +46,49 @@ cd e2e && COMPLEMENT_BASE_IMAGE=ghcr.io/element-hq/synapse/complement-synapse:de
   go test -count=1 -v -run 'TestMatrixToMattermost' ./...
 ```
 
+Run a part of the suite, as CI does (`e2e/shard.sh list` prints the tests):
+
+```bash
+make e2e-shard SHARD=2/4
+```
+
+## In CI
+
+`.github/workflows/e2e.yml` builds the plugin and the test program once, then
+runs **every** test in four parallel parts against each of:
+
+| Homeserver | Mattermost |
+|---|---|
+| Synapse | 12.1.0 |
+| Synapse | 10.7.1, the oldest supported |
+| Synapse | 12.1.0 Team Edition |
+| Tuwunel | 12.1.0 (minus the tests in `homeservers/tuwunel/skip`) |
+
+The browser tests of the Mattermost web client run next to them. The **Full
+suite** job then reads the logs of all parts and fails if any test failed or
+did not run anywhere, so it is the one check to require.
+
+`capabilities/` keeps the suite complete. It fails when a row of the capability
+matrix, a plugin setting, a `/matrix` command or a `!mattermost` command has no
+end-to-end test.
+
 ## What is covered
+
+`TestCommands`, `TestBotCommands`, `TestSettings`, `TestMirrorSettings`
+
+- every slash command and bot command, including who is refused
+- settings changed while the bridge runs; the welcome email arrives at a real
+  mail server
+
+`TestFormatting`, `TestFiles`, `TestBusyChannel`, `TestChannelLifecycle`
+
+- every kind of formatting and file, in both directions, compared on arrival
+- eight people writing 200 messages at once: none lost, doubled or reordered
+- private channels, bots, `/me`, thread edits, archive and restore
+
+`TestRealMattermostCall`
+
+- a call in the Mattermost Calls plugin that ships with the server under test
 
 `TestMattermostToMatrix`
 

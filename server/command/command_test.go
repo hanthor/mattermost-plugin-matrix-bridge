@@ -76,6 +76,7 @@ func (m *mockPlugin) EncryptionBackupKey(string) (string, error) { return "backu
 
 func (m *mockPlugin) RepairMembership(string) (string, error)         { return "", nil }
 func (m *mockPlugin) InviteMatrixUser(string, string) (string, error) { return "", nil }
+func (m *mockPlugin) MapUser(string, string) (bool, error)            { return true, nil }
 func (m *mockPlugin) ImportMatrixHistory(string, string, int, bool) (string, error) {
 	return "", nil
 }

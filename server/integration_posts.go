@@ -16,6 +16,9 @@ import (
 // followed by its attachments, prefixed with the integration's name when one
 // overrides the sender.
 func postMessageText(post *model.Post) string {
+	if post.Type == model.PostTypeMe {
+		return emoteText(post)
+	}
 	var parts []string
 	if msg := strings.TrimSpace(post.Message); msg != "" {
 		parts = append(parts, msg)

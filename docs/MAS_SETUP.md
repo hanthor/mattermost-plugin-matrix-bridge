@@ -222,7 +222,8 @@ the empty fields.
    ```
 
 3. The subject the bridge links is the person's **Mattermost user ID**, so
-   nothing else is needed: the bridge already knows it.
+   nothing else is needed: the bridge links everyone who does not sign in to
+   Mattermost with OpenID Connect by that ID when it makes their account.
 
 `MAS Identity Provider ID` in the bridge settings is the `id` above. The
 plugin's token route is public like Mattermost's own token endpoint and only

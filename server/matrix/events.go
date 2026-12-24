@@ -198,8 +198,9 @@ func (c *Client) SendNotice(roomID, text string) error {
 	return err
 }
 
-// EditMessageAsGhost edits an existing message as a ghost user, with optional HTML formatting
-func (c *Client) EditMessageAsGhost(roomID, eventID, newMessage, htmlMessage, ghostUserID string) (*SendEventResponse, error) {
+// EditMessageAsGhost edits an existing message as a ghost user, with optional HTML formatting.
+// msgType is the message type of the text (m.text, m.emote).
+func (c *Client) EditMessageAsGhost(roomID, eventID, newMessage, htmlMessage, ghostUserID, msgType string) (*SendEventResponse, error) {
 	if c.asToken == "" {
 		return nil, errors.New("application service token not configured")
 	}
@@ -211,7 +212,7 @@ func (c *Client) EditMessageAsGhost(roomID, eventID, newMessage, htmlMessage, gh
 
 	// Matrix edit event content structure
 	newContent := map[string]any{
-		"msgtype": "m.text",
+		"msgtype": msgType,
 		"body":    newMessage,
 	}
 
@@ -222,7 +223,7 @@ func (c *Client) EditMessageAsGhost(roomID, eventID, newMessage, htmlMessage, gh
 	}
 
 	content := map[string]any{
-		"msgtype":       "m.text",
+		"msgtype":       msgType,
 		"body":          " * " + newMessage, // Fallback for clients that don't support edits
 		"m.new_content": newContent,
 		"m.relates_to": map[string]any{
@@ -315,6 +316,9 @@ func (c *Client) sendTextMessage(req MessageRequest, rootEventID string) (*SendE
 
 	// Text message content
 	content["msgtype"] = "m.text"
+	if req.MsgType != "" {
+		content["msgtype"] = req.MsgType
+	}
 	content["body"] = req.Message
 
 	// Add HTML formatting if provided

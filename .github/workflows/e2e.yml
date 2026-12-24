@@ -13,15 +13,11 @@ env:
   GOFLAGS: -tags=goolm
 
 jobs:
-  complement:
-    name: Complement end-to-end
+  # The plugin and the test program are built once; every other job uses them.
+  build:
+    name: Build
     runs-on: ubuntu-latest
-    timeout-minutes: 75
-    env:
-      COMPLEMENT_BASE_IMAGE: ghcr.io/element-hq/synapse/complement-synapse@sha256:1b63e5c885f581d14d6b48a99f1c0835a5011efbbae1da11f067e8bc4db2a862
-      # Images are pinned by digest; e2e-moving-tags.yml watches the moving tags.
-      # Optional: a Mattermost license enables the Shared Channels code paths.
-      E2E_MM_LICENSE: ${{ secrets.MM_LICENSE }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -38,108 +34,132 @@ jobs:
           cache: npm
           cache-dependency-path: webapp/package-lock.json
 
-      - name: Pull images
-        run: |
-          docker pull "$COMPLEMENT_BASE_IMAGE"
-          docker pull mattermost/mattermost-enterprise-edition:12.1.0
-          docker pull postgres:16-alpine
-          docker pull ghcr.io/dexidp/dex:v2.41.1
-          docker pull ghcr.io/element-hq/matrix-authentication-service@sha256:494c67f08ee8344368f4ed336611dea02b26c4e058bf37a212d090d50b612659
-          docker pull ghcr.io/element-hq/synapse@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8
-
       - name: Build plugin bundle
         run: make dist
 
-      - name: Run end-to-end suite
-        run: make e2e
+      - name: Check that every feature has a test
+        run: cd e2e && go vet ./... && go test -count=1 ./capabilities
 
-      - name: Upload Mattermost and homeserver logs on failure
-        if: failure()
-        run: docker ps -a --format '{{.Names}}' | xargs -r -I{} sh -c 'echo "=== {} ==="; docker logs {} 2>&1 | tail -n 300'
+      - name: Build the end-to-end suite
+        run: cd e2e && go test -c -o ../dist/e2e.test .
 
-  complement-tuwunel:
-    name: Complement end-to-end (Tuwunel)
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
+      - uses: actions/upload-artifact@v4
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            e2e/go.sum
+          name: e2e-build
+          path: |
+            dist/*.tar.gz
+            dist/e2e.test
+          retention-days: 3
+          if-no-files-found: error
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: webapp/package-lock.json
-
-      - name: Pull images
-        run: |
-          docker pull mattermost/mattermost-enterprise-edition:12.1.0
-          docker pull postgres:16-alpine
-
-      - name: Build plugin bundle
-        run: make dist
-
-      - name: Run the suite against Tuwunel
-        run: make e2e-tuwunel
-
-      - name: Upload Mattermost and homeserver logs on failure
-        if: failure()
-        run: docker ps -a --format '{{.Names}}' | xargs -r -I{} sh -c 'echo "=== {} ==="; docker logs {} 2>&1 | tail -n 300'
-
-  mattermost-versions:
-    name: Mattermost ${{ matrix.name }}
+  # Every test, against every server combination the bridge supports.
+  suite:
+    name: ${{ matrix.target.name }} (${{ matrix.part }}/4)
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The oldest server the plugin declares (plugin.json min_server_version),
-          # and the unlicensed Team Edition image with no enterprise code at all.
-          - name: 10.7.1 (minimum supported)
-            image: mattermost/mattermost-enterprise-edition:10.7.1
-          - name: 12.1.0 Team Edition
-            image: mattermost/mattermost-team-edition:12.1.0
+        part: [1, 2, 3, 4]
+        target:
+          - id: synapse
+            name: Synapse, Mattermost 12.1.0
+            homeserver: synapse
+            mattermost: mattermost/mattermost-enterprise-edition:12.1.0
+          # The oldest server the plugin declares (plugin.json min_server_version).
+          - id: minimum
+            name: Synapse, Mattermost 10.7.1 (minimum)
+            homeserver: synapse
+            mattermost: mattermost/mattermost-enterprise-edition:10.7.1
+          # No enterprise code at all.
+          - id: team
+            name: Synapse, Mattermost 12.1.0 Team Edition
+            homeserver: synapse
+            mattermost: mattermost/mattermost-team-edition:12.1.0
+          - id: tuwunel
+            name: Tuwunel, Mattermost 12.1.0
+            homeserver: tuwunel
+            mattermost: mattermost/mattermost-enterprise-edition:12.1.0
     env:
-      COMPLEMENT_BASE_IMAGE: ghcr.io/element-hq/synapse/complement-synapse@sha256:1b63e5c885f581d14d6b48a99f1c0835a5011efbbae1da11f067e8bc4db2a862
-      E2E_MATTERMOST_IMAGE: ${{ matrix.image }}
+      # Images are pinned by digest; e2e-moving-tags.yml watches the moving tags.
+      SYNAPSE_IMAGE: ghcr.io/element-hq/synapse/complement-synapse@sha256:1b63e5c885f581d14d6b48a99f1c0835a5011efbbae1da11f067e8bc4db2a862
+      E2E_MATTERMOST_IMAGE: ${{ matrix.target.mattermost }}
+      # Optional: a Mattermost license enables the Shared Channels code paths.
+      E2E_MM_LICENSE: ${{ matrix.target.id == 'synapse' && secrets.MM_LICENSE || '' }}
+      E2E_LOG: ${{ github.workspace }}/logs/${{ matrix.target.id }}-${{ matrix.part }}.log
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            e2e/go.sum
+          name: e2e-build
+          path: dist
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: webapp/package-lock.json
-
-      - name: Pull images
+      - name: Prepare the homeserver
         run: |
-          docker pull "$COMPLEMENT_BASE_IMAGE"
-          docker pull "$E2E_MATTERMOST_IMAGE"
-          docker pull postgres:16-alpine
+          if [ "${{ matrix.target.homeserver }}" = tuwunel ]; then
+            docker build -t local/complement-tuwunel e2e/homeservers/tuwunel
+            echo "COMPLEMENT_BASE_IMAGE=local/complement-tuwunel" >> "$GITHUB_ENV"
+            echo "E2E_SKIP=$(cat e2e/homeservers/tuwunel/skip)" >> "$GITHUB_ENV"
+          else
+            docker pull -q "$SYNAPSE_IMAGE"
+            echo "COMPLEMENT_BASE_IMAGE=$SYNAPSE_IMAGE" >> "$GITHUB_ENV"
+          fi
 
-      - name: Build plugin bundle
-        run: make dist
+      - name: Pull the other images
+        run: |
+          printf '%s\n' "$E2E_MATTERMOST_IMAGE" postgres:16-alpine axllent/mailpit:v1.27 ghcr.io/dexidp/dex:v2.41.1 \
+            ghcr.io/element-hq/matrix-authentication-service@sha256:494c67f08ee8344368f4ed336611dea02b26c4e058bf37a212d090d50b612659 \
+            ghcr.io/element-hq/synapse@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8 \
+            | xargs -P 4 -n 1 docker pull -q
 
-      - name: Run the core sync tests
-        run: make e2e E2E_TEST_FLAGS="-run 'TestMatrixToMattermost|TestMattermostToMatrix|TestMattermostClientView|TestModerationCrossesTheBridge|TestDirectMessagesOptIn'"
+      - name: Run the tests
+        run: |
+          mkdir -p logs
+          chmod +x dist/e2e.test
+          E2E_BIN="$PWD/dist/e2e.test" e2e/shard.sh run ${{ matrix.part }}/4
 
-      - name: Upload Mattermost and homeserver logs on failure
-        if: failure()
-        run: docker ps -a --format '{{.Names}}' | xargs -r -I{} sh -c 'echo "=== {} ==="; docker logs {} 2>&1 | tail -n 300'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: log-${{ matrix.target.id }}-${{ matrix.part }}
+          path: logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # One result to look at (and to require): every test ran everywhere and passed.
+  result:
+    name: Full suite
+    needs: [suite, mattermost-ui]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: log-*
+          path: logs
+
+      - name: Check that every test ran
+        run: |
+          status=0
+          for target in synapse minimum team tuwunel; do
+            mkdir -p "by-target/$target"
+            cp logs/log-"$target"-*/*.log "by-target/$target/" 2>/dev/null || true
+            skip=
+            if [ "$target" = tuwunel ]; then skip=$(cat e2e/homeservers/tuwunel/skip); fi
+            { echo "### $target"; echo; } >> "$GITHUB_STEP_SUMMARY"
+            E2E_SKIP=$skip e2e/shard.sh check 4 "by-target/$target" > result.md || status=1
+            cat result.md | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          if [ "${{ needs.mattermost-ui.result }}" != success ]; then
+            echo "The web client tests did not pass." | tee -a "$GITHUB_STEP_SUMMARY"
+            status=1
+          fi
+          exit $status
 
   mattermost-ui:
     name: Mattermost web client

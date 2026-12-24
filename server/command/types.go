@@ -226,6 +226,9 @@ type PluginAccessor interface {
 	// RepairMembership makes the channel's room match the channel's members
 	// (for the bridge's own accounts) and describes what it changed.
 	RepairMembership(channelID string) (string, error)
+	// MapUser connects a Mattermost person to a Matrix account for them, and
+	// reports whether the bridge can also send from that account.
+	MapUser(mattermostUserID, matrixUserID string) (sendsAs bool, err error)
 	// InviteMatrixUser invites a Matrix user to the channel's room.
 	InviteMatrixUser(channelID, matrixUserID string) (string, error)
 

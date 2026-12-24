@@ -77,6 +77,7 @@ func (p *Plugin) planHistory(channelID string, limit int) (*historyPlan, error) 
 	key := p.historyEventKey()
 	plan := &historyPlan{}
 
+	importsAuthor := p.historyAuthors()
 	for page := 0; ; page++ {
 		if page >= historyMaxPages {
 			plan.truncated = true
@@ -97,12 +98,14 @@ func (p *Plugin) planHistory(channelID string, limit int) (*historyPlan, error) 
 			case post.CreateAt <= cursor:
 				// Already covered by an earlier run.
 				plan.skipped++
-			case post.DeleteAt != 0 || post.Type != "":
+			case post.DeleteAt != 0 || !importablePostType(post.Type):
 				plan.skipped++
 			case p.remoteID != "" && post.GetRemoteID() == p.remoteID:
 				plan.skipped++ // came from Matrix
 			case hasString(post.Props, key):
 				plan.skipped++ // already in the room
+			case !importsAuthor(post.UserId):
+				plan.skipped++ // from Matrix, or a bot while those are left out
 			default:
 				plan.posts = append(plan.posts, post)
 				plan.files += len(post.FileIds)
@@ -115,6 +118,31 @@ func (p *Plugin) planHistory(channelID string, limit int) (*historyPlan, error) 
 		plan.posts = plan.posts[:limit]
 	}
 	return plan, nil
+}
+
+// importablePostType reports whether a post is something a person or an
+// integration wrote, rather than a system message.
+func importablePostType(postType string) bool {
+	switch postType {
+	case "", model.PostTypeMe, model.PostTypeMessageAttachment:
+		return true
+	}
+	return false
+}
+
+// historyAuthors returns a check for whose posts are imported, looking each
+// person up once.
+func (p *Plugin) historyAuthors() func(userID string) bool {
+	includeBots := p.getConfiguration().HistoryIncludeBots
+	known := map[string]bool{}
+	return func(userID string) bool {
+		if imports, ok := known[userID]; ok {
+			return imports
+		}
+		user, appErr := p.API.GetUser(userID)
+		known[userID] = appErr == nil && user != nil && !user.IsRemote() && (includeBots || !user.IsBot)
+		return known[userID]
+	}
 }
 
 func hasString(props model.StringInterface, key string) bool {
