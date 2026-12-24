@@ -75,7 +75,8 @@ func (b *MatrixToMattermostBridge) syncMatrixMessageToMattermost(event MatrixEve
 	if loc, ok := locationText(event.Content); ok {
 		content = loc
 	}
-	if poll, ok := pollText(event.Content); ok {
+	poll, isPoll := pollText(event.Content)
+	if isPoll {
 		content = poll
 	}
 
@@ -178,6 +179,9 @@ func (b *MatrixToMattermostBridge) syncMatrixMessageToMattermost(event MatrixEve
 	propertyKey := "matrix_event_id_" + serverDomain
 	post.Props[propertyKey] = event.EventID
 	post.Props["from_matrix"] = true
+	if isPoll {
+		post.Props[pollPostProp] = true
+	}
 
 	// Create the post in Mattermost
 	createdPost, appErr := b.API.CreatePost(post)
@@ -455,8 +459,11 @@ func (b *MatrixToMattermostBridge) syncMatrixRedactionToMattermost(event MatrixE
 	b.logger.LogDebug("Syncing Matrix redaction to Mattermost", "event_id", event.EventID, "sender", event.Sender, "channel_id", channelID)
 
 	// Extract the redacted event ID
-	redactsEventID, exists := event.Content["redacts"].(string)
-	if !exists {
+	redactsEventID, _ := event.Content["redacts"].(string)
+	if redactsEventID == "" {
+		redactsEventID = event.Redacts // rooms before version 11
+	}
+	if redactsEventID == "" {
 		return errors.New("redaction event missing redacts field")
 	}
 
@@ -500,8 +507,15 @@ func (b *MatrixToMattermostBridge) syncMatrixRedactionToMattermost(event MatrixE
 	case "m.reaction":
 		// This is a reaction removal
 		return b.handleReactionDeletion(redactedEvent, channelID, event.EventID)
-	case "m.room.message":
+	case "m.room.message", "m.sticker", pollStartStable, pollStartUnstable:
 		// This is a message deletion
+		return b.handlePostDeletion(redactsEventID, channelID, event.EventID)
+	case "m.room.encrypted":
+		// What it held is no longer readable; the bridge's own records tell a
+		// reaction from a message.
+		if data, err := b.kvstore.Get(kvstore.BuildMatrixReactionKey(redactsEventID)); err == nil && len(data) > 0 {
+			return b.handleReactionDeletion(redactedEvent, channelID, event.EventID)
+		}
 		return b.handlePostDeletion(redactsEventID, channelID, event.EventID)
 	default:
 		b.logger.LogDebug("Ignoring redaction of unsupported event type", "redacted_event_type", redactedEventType, "redacted_event_id", redactsEventID)

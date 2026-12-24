@@ -12,18 +12,22 @@ done**.
 |---|---|
 | Posts in a mapped channel: text, edits, deletes, reactions, files, replies and threads | Everything a channel member can see in that channel, sent as the author's ghost or mirror account (or as their own account with double puppeting) |
 | Integration posts | Their text, including attachment content |
+| Who is typing, status and read receipts | Only with **Sync Typing, Presence and Read State** on |
 | Channel membership | Who joins and leaves a mapped channel |
 | Display name and avatar | Sent when **Sync user profiles** is on; refreshed on the person's next activity and by a 15-minute sweep |
 | In mirror mode, the Mattermost username | It becomes the Matrix username (`@ada:server`) |
 | Direct and group messages | **Only** when every participant agreed with `/matrix dm`; the consent text says whether homeserver administrators can read the room (they can unless the rooms start encrypted) |
+| Polls | A number reaction on a poll from Matrix is sent as a vote, by the person's account; poll votes are visible to everyone in the room |
 | Message history | Only when an administrator runs `/matrix history` for a channel |
 
 | From Matrix to Mattermost | Notes |
 |---|---|
 | Messages, edits, deletes, reactions, files, replies, threads, typing, presence | From any member of the mapped room, including people on other homeservers when federation is on |
+| Direct messages from people on Matrix | **Only** to people who agreed with `/matrix dm on`, or who started the conversation. Until then the bridge keeps the sender's Matrix ID and tells the person someone is asking; no message is read |
+| Read state | Only of people who linked their account, with **Sync Typing, Presence and Read State** on; it marks their own channel read |
 | Matrix display names and avatars | Shown on the person's Mattermost account that represents them |
 
-**Not copied:** Mattermost read state, drafts, direct messages that were not
+**Not copied:** drafts, direct messages that were not
 agreed to, channels that are not mapped, private channels nobody mapped.
 
 ## Who can read the copies
@@ -49,7 +53,8 @@ agreed to, channels that are not mapped, private channels nobody mapped.
   **Not done:** a per-person "do not bridge my messages" for channels, and an
   automatic notice in the channel when it becomes bridged. Until then, tell
   people in the channel yourself; the channel header is a good place.
-- **Direct messages** are opt-in per person (`/matrix dm`).
+- **Direct messages** are opt-in per person (`/matrix dm`). `/matrix dm off` ends
+  every bridged conversation the person is in.
 - **Their own account on Matrix.** `/matrix link` and `!mattermost login` let a
   person post as their own Matrix account instead of a ghost.
 - **Mirror accounts** keep a person's Matrix identity after they leave
@@ -85,6 +90,7 @@ agreed to, channels that are not mapped, private channels nobody mapped.
 
 In the Mattermost key-value store: channel ↔ room and post ↔ event mappings,
 ghost and mirror account IDs, identity links, consent and cut-over flags,
+unanswered direct message invitations, the votes of polls from Matrix,
 transaction IDs, the delivery journal and outbox (message content while it is
 waiting to be delivered, removed afterwards), and, with encryption on, the
 bot's keys. Personal Matrix access tokens and the encryption key protecting the

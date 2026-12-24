@@ -59,7 +59,7 @@ func (c *Client) currentRoomCrypto() RoomCrypto {
 // encryptedEventTypes are the event types Matrix clients encrypt.
 func encryptedEventTypes(eventType string) bool {
 	switch eventType {
-	case "m.room.message", "m.reaction", "m.sticker":
+	case "m.room.message", "m.reaction", "m.sticker", PollResponseType:
 		return true
 	}
 	return false

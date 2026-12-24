@@ -1,6 +1,7 @@
 # Matrix Bridge Commands Reference
 
 Complete reference for all `/matrix` slash commands available in the Mattermost-Matrix Bridge plugin.
+In Mattermost, `/matrix help` lists the ones you can use.
 
 ## Command Overview
 
@@ -16,7 +17,7 @@ Complete reference for all `/matrix` slash commands available in the Mattermost-
 | [`/matrix backfill`](#matrix-backfill) | Backfill existing data | `/matrix backfill all` |
 | [`/matrix history`](#matrix-history) | Import a channel's past messages, or a room's into the channel | `/matrix history confirm`, `/matrix history from-matrix confirm` |
 | [`/matrix status`](#matrix-status) | Check bridge status | `/matrix status` |
-| [`/matrix dm`](#matrix-dm) | Agree to bridge your direct and group messages | `/matrix dm on` |
+| [`/matrix dm`](#matrix-dm) | Private conversations with people on Matrix | `/matrix dm on`, `/matrix dm @ada:example.org` |
 | [`/matrix doctor`](#matrix-doctor) | Check the setup and this channel, with what to fix | `/matrix doctor` |
 | [`/matrix encryption-backup-key`](#matrix-encryption-backup-key) | Show the key protecting the bridge's encryption key backup | `/matrix encryption-backup-key` |
 | [`/matrix encryption-verify`](#matrix-encryption-verify-confirm) | Verify the bridge's encryption device; shows a recovery key once | `/matrix encryption-verify confirm` |
@@ -667,12 +668,34 @@ everyone in a conversation agrees.
 | Command | What it does |
 |---|---|
 | `/matrix dm on` | You agree. Conversations where everyone has agreed get a private Matrix room (only the people in the conversation can join) and new messages are copied to it. |
-| `/matrix dm off` | You withdraw. Your bridged conversations stop syncing in both directions; their Matrix rooms stay as they are. Turning it on again later makes a new room. |
-| `/matrix dm status` | Shows your setting and how many of your conversations have a room. |
+| `/matrix dm off` | You withdraw. Your bridged conversations stop syncing in both directions; the Matrix rooms of conversations between Mattermost users stay as they are, and a person on Matrix sees that you left. Turning it on again later makes a new room. |
+| `/matrix dm status` | Shows your setting, how many of your conversations have a room and who is waiting for an answer. |
+| `/matrix dm @name:server.example` | Starts a private conversation with someone on Matrix. |
 
-Earlier messages are not copied. Matrix server administrators can read the
-rooms. A direct message started from Matrix does not become a Mattermost direct
-channel (Mattermost refuses direct channels with remote users).
+Earlier messages between Mattermost users are not copied. Matrix server
+administrators can read the rooms unless they are encrypted.
+
+### Conversations with people on Matrix
+
+Someone on Matrix starts a direct message with your bridge account (in ghost
+mode `@_mattermost_<your user ID>:<server>`, which they find by clicking your
+name in a bridged room). If you have not agreed yet, the `matrixbridge` bot
+tells you who is asking: `/matrix dm on` accepts and `/matrix dm off` declines.
+At most ten invitations wait at a time.
+
+The conversation opens as a private channel named after the person, for example
+"Alice (Matrix)", with only the two of you, in the first of your teams by name.
+It is a channel and not a direct message because Mattermost refuses direct
+messages with users of other systems; it notifies you like one. When the person
+on Matrix has linked their account, it is an ordinary direct message.
+
+A conversation with more than two people gets a channel of its own ("Group with
+Alice (Matrix)"), which each Mattermost person joins once they agree. Nobody can
+be added to a conversation of two, so what you wrote there stays between you.
+
+What they wrote before you accepted is brought over. In an encrypted
+conversation the bridge cannot read those messages and asks them to send them
+again; without **Bridge Encrypted Rooms** it declines and says why.
 
 ## `/matrix migrate-team`
 
@@ -712,9 +735,9 @@ exists keeps syncing.
 
 | Commands | Who may run them |
 |----------|------------------|
-| `test`, `list`, `status`, `link`, `unlink`, `claim`, `call` | Any channel member |
-| `create`, `map`, `unmap`, `join` | Users allowed to manage the channel's properties (channel admins and team/system admins) |
-| `map_user`, `backfill`, `migrate`, `metrics` | System administrators only |
+| `help`, `test`, `list` (channels you can read), `status`, `link`, `unlink`, `dm`, `claim`, `call` | Any channel member |
+| `create`, `map`, `unmap`, `join`, `invite`, `repair` | Users allowed to manage the channel's properties (channel admins and team/system admins) |
+| `doctor`, `retry`, `history`, `backfill`, `map_user`, `welcome`, `erase`, `migrate`, `migrate-team`, `metrics`, `encryption-verify`, `encryption-backup-key` | System administrators only |
 
 Everyone else receives an ephemeral "permission denied" reply and nothing changes.
 
@@ -792,6 +815,7 @@ All commands support Mattermost's autocomplete feature:
 
 | Problem | Command | Why |
 |---------|---------|-----|
+| Something is wrong | `/matrix doctor` | Checks the setup and the channel, and says what to fix |
 | Not sure if bridge works | `/matrix test` | Tests connection |
 | Messages not syncing | `/matrix list` | Check if mapping exists |
 | Need to re-establish connection | `/matrix unmap` then `/matrix map` | Resets mapping |
@@ -841,8 +865,16 @@ Test federation with well-known Matrix rooms:
 ## Quick Reference Card
 
 ```
+FOR EVERYONE
+------------
+/matrix help                           Show what you can do
+/matrix link                           Link your Matrix account
+/matrix dm on                          Allow direct messages with Matrix
+/matrix dm @user:server.com            Write to someone on Matrix
+
 ESSENTIAL COMMANDS
 ------------------
+/matrix doctor                         Check the whole setup
 /matrix test                           Test connection
 /matrix create                         Create room (use channel name)
 /matrix create "Room Name"             Create room (custom name)

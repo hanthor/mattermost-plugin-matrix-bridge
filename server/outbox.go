@@ -148,6 +148,9 @@ func (p *Plugin) runOutbound(e outboxEntry) error {
 		if e.Reaction == nil {
 			return nil
 		}
+		if voted, err := p.votePoll(e.Reaction, e.ChannelID); voted {
+			return err
+		}
 		return bridge.SyncReactionToMatrix(e.Reaction, e.ChannelID)
 	}
 	return nil

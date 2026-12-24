@@ -174,18 +174,26 @@ func (p *Plugin) applyWelcome(pl welcomePlan) error {
 	return p.kvstore.Set(welcomeSentKeyPrefix+pl.userID, []byte("1"))
 }
 
-func (p *Plugin) sendWelcomeMessage(pl welcomePlan) error {
+// sendBridgeNotice writes to one person in Mattermost as the bridge.
+func (p *Plugin) sendBridgeNotice(userID, text string) error {
 	botID, err := p.API.EnsureBotUser(&model.Bot{Username: "matrixbridge", DisplayName: "Matrix bridge", Description: "Notices from the Matrix bridge"})
 	if err != nil {
 		return errors.Wrap(err, "could not set up the bridge notice account")
 	}
-	dm, appErr := p.API.GetDirectChannel(botID, pl.userID)
+	dm, appErr := p.API.GetDirectChannel(botID, userID)
 	if appErr != nil {
 		return errors.Wrap(appErr, "could not open a direct message")
 	}
-	text := fmt.Sprintf("👋 You have a Matrix account: **%s**. Your messages and direct messages are already there. To sign in from any Matrix client, run `/matrix claim` here, or sign in with your organisation's shared login.", pl.matrixID)
 	if _, appErr := p.API.CreatePost(&model.Post{UserId: botID, ChannelId: dm.Id, Type: bridgeNoticePostType, Message: text}); appErr != nil {
-		return errors.Wrap(appErr, "could not send the welcome")
+		return errors.Wrap(appErr, "could not send the notice")
+	}
+	return nil
+}
+
+func (p *Plugin) sendWelcomeMessage(pl welcomePlan) error {
+	text := fmt.Sprintf("👋 You have a Matrix account: **%s**. Your messages and direct messages are already there. To sign in from any Matrix client, run `/matrix claim` here, or sign in with your organisation's shared login.", pl.matrixID)
+	if err := p.sendBridgeNotice(pl.userID, text); err != nil {
+		return err
 	}
 	if p.getConfiguration().WelcomeEmail {
 		p.emailWelcome(pl)

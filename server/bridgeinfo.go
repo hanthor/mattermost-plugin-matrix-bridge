@@ -78,6 +78,9 @@ func (p *Plugin) syncBridgeInfo(channelID string) {
 	if ch, appErr := p.API.GetChannel(channelID); appErr == nil && ch != nil && (ch.Type == model.ChannelTypeDirect || ch.Type == model.ChannelTypeGroup) {
 		return
 	}
+	if p.isDirectConversation(channelID) {
+		return
+	}
 	previous := ""
 	if data, err := p.kvstore.Get(bridgeInfoRoomKeyPrefix + channelID); err == nil {
 		previous = string(data)

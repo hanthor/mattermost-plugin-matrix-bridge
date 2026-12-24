@@ -11,6 +11,7 @@ import (
 	"github.com/matrix-org/complement/b"
 	"github.com/matrix-org/complement/client"
 	"github.com/mattermost/mattermost/server/public/model"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
@@ -197,8 +198,8 @@ func TestCapabilityGaps(t *testing.T) {
 		capabilities.Verify(t, "files.location.in", works)
 	})
 
-	t.Run("poll becomes a post", func(t *testing.T) {
-		alice.SendEventSynced(t, roomID, b.Event{Type: "org.matrix.msc3381.poll.start", Content: map[string]interface{}{
+	t.Run("a poll can be answered from both sides", func(t *testing.T) {
+		pollID := alice.SendEventSynced(t, roomID, b.Event{Type: "org.matrix.msc3381.poll.start", Content: map[string]interface{}{
 			"org.matrix.msc3381.poll.start": map[string]interface{}{
 				"question": map[string]interface{}{"org.matrix.msc1767.text": "Tabs or spaces?"},
 				"kind":     "org.matrix.msc3381.poll.disclosed",
@@ -209,19 +210,66 @@ func TestCapabilityGaps(t *testing.T) {
 			},
 			"org.matrix.msc1767.text": "Tabs or spaces?\n1. Tabs\n2. Spaces",
 		}})
-		works := TryFor(probeTimeout, func() bool {
-			posts, _, err := h.Admin.GetPostsForChannel(ctx, channel.Id, 0, 50, "", false, false)
-			if err != nil {
-				return false
-			}
-			for _, p := range posts.Posts {
-				if strings.Contains(p.Message, "Tabs or spaces") {
-					return true
-				}
-			}
-			return false
+		post := WaitForPost(t, h.Admin, channel.Id, "the poll", func(p *model.Post) bool { return strings.Contains(p.Message, "Tabs or spaces") })
+		shows := func(text string) bool {
+			return TryFor(probeTimeout, func() bool {
+				p, _, err := h.Admin.GetPost(ctx, post.Id, "")
+				return err == nil && strings.Contains(p.Message, text)
+			})
+		}
+		reference := map[string]interface{}{"rel_type": "m.reference", "event_id": pollID}
+
+		alice.SendEventSynced(t, roomID, b.Event{Type: "org.matrix.msc3381.poll.response", Content: map[string]interface{}{
+			"m.relates_to": reference, "org.matrix.msc3381.poll.response": map[string]interface{}{"answers": []string{"spaces"}},
+		}})
+		counted := shows("Spaces — 1 vote")
+		assert.True(t, counted, "a vote in Matrix is counted in the post")
+
+		_, _, err := h.Admin.SaveReaction(ctx, &model.Reaction{UserId: h.AdminUser.Id, PostId: post.Id, EmojiName: "one"})
+		require.NoError(t, err)
+		voted := TryFor(probeTimeout, func() bool {
+			return timelineHas(t, alice, roomID, func(ev gjson.Result) bool {
+				return ev.Get("type").Str == "org.matrix.msc3381.poll.response" && ev.Get("sender").Str == adminGhost &&
+					ev.Get("content.m\\.relates_to.event_id").Str == pollID &&
+					ev.Get("content.org\\.matrix\\.msc3381\\.poll\\.response.answers.0").Str == "tabs"
+			})
 		})
-		capabilities.Verify(t, "polls.in", works)
+		assert.True(t, voted, "a number reaction in Mattermost is a vote in Matrix")
+		assert.True(t, shows("Tabs — 1 vote"))
+
+		alice.SendEventSynced(t, roomID, b.Event{Type: "org.matrix.msc3381.poll.end", Content: map[string]interface{}{
+			"m.relates_to": reference, "org.matrix.msc3381.poll.end": map[string]interface{}{}, "org.matrix.msc1767.text": "Ended",
+		}})
+		ended := shows("The poll has ended. 2 people voted.")
+		assert.True(t, ended)
+		capabilities.Verify(t, "polls.in", counted && voted && ended)
+		capabilities.Verify(t, "polls.vote", voted)
+	})
+
+	t.Run("deleting a sticker or a poll in Matrix deletes its post", func(t *testing.T) {
+		for _, tc := range []struct {
+			eventType, shows string
+			content          map[string]interface{}
+		}{
+			{"m.sticker", "", map[string]interface{}{"body": "Goodbye sticker", "url": alice.UploadContent(t, onePixelPNG, "s.png", "image/png"), "info": map[string]interface{}{"mimetype": "image/png"}}},
+			{"org.matrix.msc3381.poll.start", "Goodbye poll", map[string]interface{}{"org.matrix.msc3381.poll.start": map[string]interface{}{
+				"question": map[string]interface{}{"org.matrix.msc1767.text": "Goodbye poll"},
+				"answers":  []map[string]interface{}{{"id": "a", "org.matrix.msc1767.text": "A"}},
+			}}},
+		} {
+			before := latestPostID(t, h, channel.Id)
+			eventID := alice.SendEventSynced(t, roomID, b.Event{Type: tc.eventType, Content: tc.content})
+			var postID string
+			WaitFor(t, bridgeTimeout, "the post of a "+tc.eventType, func() bool {
+				postID = latestPostID(t, h, channel.Id)
+				return postID != before
+			})
+			alice.MustDo(t, http.MethodPut, []string{"_matrix", "client", "v3", "rooms", roomID, "redact", eventID, "txn-" + tc.eventType}, client.WithJSONBody(t, map[string]interface{}{}))
+			assert.True(t, TryFor(probeTimeout, func() bool {
+				_, resp, err := h.Admin.GetPost(ctx, postID, "")
+				return err != nil && resp != nil && resp.StatusCode == http.StatusNotFound
+			}), "the post of a deleted %s stays", tc.eventType)
+		}
 	})
 
 	t.Run("Mattermost typing reaches Matrix", func(t *testing.T) {
@@ -284,18 +332,38 @@ func TestCapabilityGaps(t *testing.T) {
 		capabilities.Verify(t, "ephemeral.read_receipts", works)
 	})
 
-	t.Run("Matrix read receipt marks the channel viewed", func(t *testing.T) {
-		var before int64
-		if member, _, err := h.Admin.GetChannelMember(ctx, channel.Id, aliceMM.Id, ""); err == nil {
-			before = member.LastViewedAt
+	t.Run("reading the room with a linked account marks the channel read", func(t *testing.T) {
+		carol, carolClient := h.CreateMattermostUser("carol")
+		_, _, err := h.Admin.AddChannelMember(ctx, channel.Id, carol.Id)
+		require.NoError(t, err)
+		reader := h.NewMatrixUser("reader")
+		reader.MustJoinRoom(t, roomID, nil)
+		linkAccounts(t, h, reader, carolClient, channel.Id)
+
+		_, _, err = h.Admin.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: "Have you read this?"})
+		require.NoError(t, err)
+		event := WaitForMatrixMessage(t, reader, roomID, "Have you read this?")
+		unread := func() int64 {
+			u, _, err := carolClient.GetChannelUnread(ctx, channel.Id, carol.Id)
+			require.NoError(t, err)
+			return u.MsgCount
 		}
-		res := alice.Do(t, http.MethodPost, []string{"_matrix", "client", "v3", "rooms", roomID, "receipt", "m.read", seedEventID}, client.WithJSONBody(t, map[string]interface{}{}))
-		_ = res.Body.Close()
-		works := TryFor(probeTimeout, func() bool {
-			after, _, err := h.Admin.GetChannelMember(ctx, channel.Id, aliceMM.Id, "")
-			return err == nil && after.LastViewedAt > before
-		})
+		require.NotZero(t, unread())
+
+		receipt := func(eventID string) {
+			reader.MustDo(t, http.MethodPost, []string{"_matrix", "client", "v3", "rooms", roomID, "receipt", "m.read", eventID}, client.WithJSONBody(t, map[string]interface{}{}))
+		}
+		receipt(seedEventID)
+		time.Sleep(3 * time.Second)
+		assert.NotZero(t, unread(), "having read an old message does not clear newer ones")
+
+		receipt(event.Get("event_id").Str)
+		works := TryFor(probeTimeout, func() bool { return unread() == 0 })
 		capabilities.Verify(t, "ephemeral.read_receipts.in", works)
+
+		sessions, _, err := h.Admin.GetSessions(ctx, carol.Id, "")
+		require.NoError(t, err)
+		assert.Len(t, sessions, 1, "the bridge leaves no session behind")
 	})
 
 	t.Run("deactivated user leaves the room", func(t *testing.T) {

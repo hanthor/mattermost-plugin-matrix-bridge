@@ -31,7 +31,7 @@ func (p *Plugin) syncChannelRoles(channelID string) {
 		return
 	}
 	channel, appErr := p.API.GetChannel(channelID)
-	if appErr != nil || channel == nil || channel.DeleteAt != 0 || channel.IsGroupOrDirect() {
+	if appErr != nil || channel == nil || channel.DeleteAt != 0 || channel.IsGroupOrDirect() || p.isDirectConversation(channelID) {
 		return
 	}
 	levels, err := p.matrixClient.GetPowerLevels(roomID)

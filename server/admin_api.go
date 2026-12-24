@@ -109,7 +109,7 @@ func (p *Plugin) fillAdminMappings(status *adminStatus) {
 		m := adminMapping{ChannelID: id, Room: rooms[id], ChannelName: id}
 		if ch, appErr := p.API.GetChannel(id); appErr == nil && ch != nil {
 			m.ChannelName = ch.DisplayName
-			if ch.IsGroupOrDirect() {
+			if ch.IsGroupOrDirect() || p.isDirectConversation(ch.Id) {
 				m.ChannelName = "(direct conversation)"
 			} else if ch.TeamId != "" {
 				if team, appErr := p.API.GetTeam(ch.TeamId); appErr == nil && team != nil {

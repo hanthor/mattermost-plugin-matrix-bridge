@@ -1,7 +1,7 @@
 # Mattermost bridge for Matrix
 
-[![CI](https://github.com/mattermost/mattermost-plugin-matrix-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/mattermost/mattermost-plugin-matrix-bridge/actions/workflows/ci.yml)
-[![End-to-end](https://github.com/mattermost/mattermost-plugin-matrix-bridge/actions/workflows/e2e.yml/badge.svg)](https://github.com/mattermost/mattermost-plugin-matrix-bridge/actions/workflows/e2e.yml)
+[![CI](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/ci.yml)
+[![End-to-end](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/e2e.yml/badge.svg)](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/e2e.yml)
 
 A Mattermost plugin that bridges Mattermost channels and Matrix rooms in both
 directions. It runs inside your Mattermost server and talks to your Matrix
@@ -43,14 +43,25 @@ homeserver; the full tour, from install to identity linking, is in
 | User display names and avatars | ✅ | ✅ |
 | Membership (join and leave) | ✅ | ✅ |
 | One identity on both sides (`/matrix link`, double puppeting) | ✅ | ✅ |
-| Channel ↔ room creation, team ↔ space | ✅ | — |
-| Room name and topic → channel name and header | — | ✅ |
-| Typing notifications | — | ✅ |
+| Creating rooms for channels, and channels for rooms | ✅ | ✅ |
+| Teams as Matrix spaces | ✅ | — |
+| Name, topic, archiving and pinned messages | ✅ | ✅ |
+| Typing notifications | ✅ ¹ | ✅ |
 | Calls: who started, who is in, join link, ended (audio and video are not relayed) | ✅ | ✅ |
-| Presence → Mattermost status | — | ✅ |
-| Direct and group messages | ✅ | — |
-| Read receipts | — | — |
-| End-to-end encrypted rooms | — | — |
+| Presence and status | ✅ ¹ | ✅ |
+| Read state | ✅ ¹ | ✅ ¹ ² |
+| Direct and group messages (`/matrix dm`) | ✅ ³ | ✅ ³ |
+| Polls started in Matrix: tally, and voting with a number reaction | ✅ | ✅ |
+| Stickers and locations | — | ✅ |
+| End-to-end encrypted rooms | ✅ ⁴ | ✅ ⁴ |
+
+¹ Turn on **Sync Typing, Presence and Read State**. ² For people who linked
+their accounts. ³ Turn on **Bridge Direct Messages**; each person then agrees
+with `/matrix dm on`. ⁴ Turn on **Bridge Encrypted Rooms**; see
+[docs/ENCRYPTION.md](docs/ENCRYPTION.md).
+
+Not bridged: the sound and picture of a call (people join each other's calls
+with a link instead).
 
 Loop prevention is built in: every bridged message is tagged on both sides and
 echoes are dropped.
@@ -109,6 +120,7 @@ gaps and to integrate deeper on both sides is in [docs/ROADMAP.md](docs/ROADMAP.
 In any Mattermost channel:
 
 ```
+/matrix help                           # the commands you can use here
 /matrix test                           # checks URL, tokens and appservice permissions
 /matrix create                         # create a Matrix room for this channel
 /matrix map #room:example.com          # or bridge an existing room (bot must be able to join)
@@ -122,8 +134,9 @@ and, optionally, let the bridge post as their own Matrix account; see
 
 New public and private channels get a Matrix room automatically, and new teams
 get a Matrix space. See [docs/COMMANDS.md](docs/COMMANDS.md) for every command.
-Bridging commands require permission to manage the channel; `map_user`,
-`backfill`, `migrate` and `metrics` require a system administrator.
+Bridging commands require permission to manage the channel; commands that
+affect the whole server require a system administrator. `/matrix help` shows
+each person the ones they can use.
 
 ## Configuration reference
 
@@ -134,6 +147,9 @@ Bridging commands require permission to manage the channel; `map_user`,
 | Application Service Token | Token the plugin uses to act as ghost users. Goes into the registration as `as_token`. |
 | Homeserver Token | Token the homeserver presents to the plugin. Goes into the registration as `hs_token`. |
 | Enable Message Sync | Master switch for both directions. |
+| Bridge Direct Messages | Allows private conversations across the bridge for people who agree with `/matrix dm on`. Off by default. |
+| Sync Typing, Presence and Read State | Shows typing, status and read receipts in Matrix, and marks channels read for linked people. Off by default. |
+| Bridge Encrypted Rooms | Reads and writes end-to-end encrypted rooms. Off by default; see [docs/ENCRYPTION.md](docs/ENCRYPTION.md). |
 | Matrix User Prefix | Prefix of Mattermost accounts created for Matrix users (default `matrix`). |
 | Matrix Rate Limiting | How aggressively the plugin throttles requests to the homeserver. |
 | Mirror Mode (experimental) | Takes over a dedicated homeserver and creates real `@username` accounts instead of ghosts. See [docs/MIRROR_MODE_SETUP.md](docs/MIRROR_MODE_SETUP.md). |
@@ -163,6 +179,8 @@ Regenerate emoji mappings with `make generate-emoji` and Go mocks with
 
 ## Troubleshooting
 
+- Something does not work and you do not know why: a system administrator can
+  run `/matrix doctor` in the channel. It checks the setup and says what to fix.
 - `/matrix test` fails: check that the Mattermost server can reach the Matrix
   Server URL and that `as_token` in the registration matches the plugin.
 - Matrix → Mattermost does nothing: the homeserver must be able to reach the
@@ -176,7 +194,7 @@ Regenerate emoji mappings with `make generate-emoji` and Go mocks with
 
 ## Support
 
-- [GitHub Issues](https://github.com/mattermost/mattermost-plugin-matrix-bridge/issues)
+- [GitHub Issues](https://github.com/hanthor/mattermost-plugin-matrix-bridge/issues)
 - [Matrix specification](https://spec.matrix.org/)
 - [Mattermost plugin documentation](https://developers.mattermost.com/integrate/plugins/)
 

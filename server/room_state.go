@@ -16,7 +16,7 @@ func (p *Plugin) syncMatrixRoomNameToMattermost(event MatrixEvent, channelID str
 	if appErr != nil {
 		return errors.Wrap(appErr, "failed to get channel")
 	}
-	if channel.DisplayName == name || channel.IsGroupOrDirect() {
+	if channel.DisplayName == name || channel.IsGroupOrDirect() || p.isDirectConversation(channelID) {
 		return nil
 	}
 
@@ -39,7 +39,7 @@ func (p *Plugin) syncMatrixRoomTopicToMattermost(event MatrixEvent, channelID st
 	if appErr != nil {
 		return errors.Wrap(appErr, "failed to get channel")
 	}
-	if channel.Header == topic || channel.IsGroupOrDirect() {
+	if channel.Header == topic || channel.IsGroupOrDirect() || p.isDirectConversation(channelID) {
 		return nil
 	}
 

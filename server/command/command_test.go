@@ -80,6 +80,8 @@ func (m *mockPlugin) ImportMatrixHistory(string, string, int, bool) (string, err
 	return "", nil
 }
 
+func (m *mockPlugin) BridgeBotUserID() string { return "@_mattermost_bridge:example.com" }
+
 func (m *mockPlugin) Doctor(string) string { return "" }
 
 func (m *mockPlugin) DeadLetters() int { return 0 }

@@ -37,6 +37,14 @@
                 "default": ""
             },
             {
+                "key": "matrix_server_domain",
+                "display_name": "Matrix Server Name",
+                "type": "text",
+                "help_text": "The homeserver's server_name, i.e. the domain part of Matrix user IDs (e.g. 'example.com' for @user:example.com). Leave empty when it equals the hostname of the Matrix Server URL.",
+                "placeholder": "example.com",
+                "default": ""
+            },
+            {
                 "key": "matrix_as_token",
                 "display_name": "Matrix Application Service Token",
                 "type": "generated",
@@ -53,14 +61,6 @@
                 "secret": true
             },
             {
-                "key": "metrics_token",
-                "display_name": "Metrics Token",
-                "type": "generated",
-                "secret": true,
-                "help_text": "Bearer token for Prometheus to read /metrics. When empty, the metrics endpoint accepts the homeserver token instead, which gives whoever configures Prometheus the credential the homeserver uses; set a separate token to avoid that.",
-                "regenerate_help_text": "Generate a new token (update the Prometheus scrape configuration)"
-            },
-            {
                 "key": "enable_sync",
                 "display_name": "Enable Message Sync",
                 "type": "bool",
@@ -68,11 +68,36 @@
                 "default": false
             },
             {
+                "key": "registration_download",
+                "display_name": "Matrix Application Service Registration",
+                "type": "custom",
+                "help_text": "Download the registration file for your Matrix homeserver.\n \n**Setup Instructions:**\n1. Save the settings on this page, then download the file using the button above\n2. Copy it to your Matrix homeserver (e.g. /data/mattermost-bridge-registration.yaml)\n3. Add the file path to homeserver.yaml under 'app_service_config_files'\n4. Restart your Matrix homeserver and run /matrix test in any channel\n\nSee the [Matrix Application Service spec](https://spec.matrix.org/v1.14/application-service-api/) for details."
+            },
+            {
+                "key": "homeserver_config",
+                "display_name": "Matrix Homeserver Configuration",
+                "type": "custom"
+            },
+            {
                 "key": "enable_direct_messages",
                 "display_name": "Bridge Direct Messages",
                 "type": "bool",
-                "help_text": "Allow direct and group messages to be bridged to private Matrix rooms. Nothing is bridged unless every person in a conversation agrees with /matrix dm on; anyone can turn it off with /matrix dm off. Matrix server administrators can read the bridged rooms.",
+                "help_text": "Allow private conversations across the bridge: between people in Mattermost and people on Matrix, started from either side, and bridging of direct and group messages between Mattermost users. Nothing is bridged for someone who has not agreed with /matrix dm on; anyone can turn it off with /matrix dm off. Matrix server administrators can read the bridged rooms.",
                 "default": false
+            },
+            {
+                "key": "enable_realtime",
+                "display_name": "Sync Typing, Presence and Read State",
+                "type": "bool",
+                "default": false,
+                "help_text": "Show people in Matrix who is typing, who is online and what they have read, and mark a channel read here when someone read it with their linked Matrix account. Typing events only reach channel members, so a small bot account (matrix-bridge-events) joins every bridged channel. How often status and read state are checked is set below. In a cluster one server does this work."
+            },
+            {
+                "key": "realtime_poll_seconds",
+                "display_name": "Status Check Interval (seconds)",
+                "type": "number",
+                "default": 30,
+                "help_text": "How often status, custom status and read state are checked when typing, presence and read receipts are on. The minimum is 2."
             },
             {
                 "key": "invite_creates_channels_team",
@@ -82,10 +107,54 @@
                 "help_text": "Team name (as in the team's address). When set, a moderator of a Matrix room who invites the bridge bot gets a new public channel in this team, bridged to the room. When their Matrix account is linked, they become its admin. Empty turns this off."
             },
             {
+                "key": "calls_mode",
+                "display_name": "Calls",
+                "type": "dropdown",
+                "help_text": "Audio and video are not relayed between Mattermost Calls and Matrix. Presence announces calls in both directions (who started, who is in, how to join, when it ended). Presence and Element Call additionally lets /matrix call start a call that both sides can join through the Element Call URL below.",
+                "default": "presence",
+                "options": [
+                    {
+                        "display_name": "Off",
+                        "value": "off"
+                    },
+                    {
+                        "display_name": "Presence - announce calls on both sides [Recommended]",
+                        "value": "presence"
+                    },
+                    {
+                        "display_name": "Presence and Element Call - calls both sides can join",
+                        "value": "element_call"
+                    }
+                ]
+            },
+            {
+                "key": "element_call_url",
+                "display_name": "Element Call URL",
+                "type": "text",
+                "help_text": "Where /matrix call sends people. May contain {room_id}, {room_name}, {display_name} and {user_id}, which are URL-escaped. Use the room address format of your Element Call deployment.",
+                "placeholder": "https://call.example.com/room?roomId={room_id}",
+                "default": ""
+            },
+            {
+                "key": "element_url",
+                "display_name": "Element Web URL",
+                "type": "text",
+                "help_text": "Used for the Join in Element button on calls that start in Matrix. When empty the link goes through matrix.to.",
+                "placeholder": "https://chat.example.com",
+                "default": ""
+            },
+            {
                 "key": "enable_encryption",
                 "display_name": "Bridge Encrypted Rooms",
                 "type": "bool",
                 "help_text": "Let the bridge read and write messages in end-to-end encrypted Matrix rooms. The bridge bot holds the room keys, so messages are readable by the bridge and by Mattermost. Requires org.matrix.msc3202 in the registration file (the downloadable file includes it) and the matching homeserver setting (see docs/ENCRYPTION.md).",
+                "default": false
+            },
+            {
+                "key": "encrypt_direct_rooms",
+                "display_name": "Create Direct Message Rooms Encrypted",
+                "type": "bool",
+                "help_text": "When Bridge Encrypted Rooms is on, rooms the bridge creates for direct and group messages (after everyone agreed with /matrix dm on) start with end-to-end encryption, so Matrix server administrators cannot read them. Needs the encryption device to be running; ignored otherwise. Off by default.",
                 "default": false
             },
             {
@@ -102,73 +171,6 @@
                 "help_text": "Only for recovery: the backup key shown by /matrix encryption-backup-key, supplied after the bridge lost its database so it can restore its room keys from the homeserver. Leave empty otherwise. Used only when the bridge has no backup key of its own stored.",
                 "default": "",
                 "secret": true
-            },
-            {
-                "key": "encrypt_direct_rooms",
-                "display_name": "Create Direct Message Rooms Encrypted",
-                "type": "bool",
-                "help_text": "When Bridge Encrypted Rooms is on, rooms the bridge creates for direct and group messages (after everyone agreed with /matrix dm on) start with end-to-end encryption, so Matrix server administrators cannot read them. Needs the encryption device to be running; ignored otherwise. Off by default.",
-                "default": false
-            },
-            {
-                "key": "enable_realtime",
-                "display_name": "Send Typing, Presence and Read Receipts",
-                "type": "bool",
-                "default": false,
-                "help_text": "Show who is typing, who is online and what they have read to people in Matrix. Typing events only reach channel members, so a small bot account (matrix-bridge-events) joins every bridged channel. Status and read state are checked every 30 seconds. In a cluster one server does this work."
-            },
-            {
-                "key": "realtime_poll_seconds",
-                "display_name": "Status Check Interval (seconds)",
-                "type": "number",
-                "default": 30,
-                "help_text": "How often status, custom status and read state are checked when typing, presence and read receipts are on. The minimum is 2."
-            },
-            {
-                "key": "matrix_username_prefix",
-                "display_name": "Matrix User Prefix",
-                "type": "text",
-                "help_text": "Prefix for Mattermost accounts created for Matrix users (e.g. 'matrix' creates matrix:alice). Change only before any Matrix users have been bridged.",
-                "placeholder": "matrix",
-                "default": "matrix"
-            },
-            {
-                "key": "enable_mirror_mode",
-                "display_name": "Enable Mirror Mode (Experimental)",
-                "type": "bool",
-                "help_text": "\u26a0\ufe0f ADVANCED: Takes over a DEDICATED Matrix homeserver to mirror Mattermost. Creates real Matrix accounts (@username:server-name) with synced profiles so people can log in with Element. Requires the mirror-mode user namespace in the registration file.",
-                "default": false
-            },
-            {
-                "key": "matrix_server_domain",
-                "display_name": "Matrix Server Name",
-                "type": "text",
-                "help_text": "The homeserver's server_name, i.e. the domain part of Matrix user IDs (e.g. 'example.com' for @user:example.com). Leave empty when it equals the hostname of the Matrix Server URL.",
-                "placeholder": "example.com",
-                "default": ""
-            },
-            {
-                "key": "mirror_mode_password",
-                "display_name": "Mirror Mode Shared Password (legacy)",
-                "type": "text",
-                "help_text": "Not recommended. When empty, mirrored Matrix accounts are created without any credentials and people claim them with /matrix claim or shared login. When set, every mirrored account gets this one password.",
-                "placeholder": "",
-                "default": "",
-                "secret": true
-            },
-            {
-                "key": "history_include_bots",
-                "display_name": "Import bot and integration posts in /matrix history",
-                "type": "bool",
-                "help_text": "When /matrix history copies a channel's past messages, also copy what bots and integrations (CI, alerts, webhooks) posted. They arrive as the bot's own Matrix account, and webhooks that override their name keep it. Off by default.",
-                "default": false
-            },
-            {
-                "key": "welcome_email",
-                "display_name": "Email people their Matrix ID",
-                "type": "bool",
-                "help_text": "When /matrix welcome tells someone their Matrix ID in a direct message, also send it by email. Needs Mattermost's email (SMTP) settings to work; a failed email is logged and never stops the welcome. Off by default.",
-                "default": false
             },
             {
                 "key": "auto_link_by_email",
@@ -220,41 +222,34 @@
                 "default": ""
             },
             {
-                "key": "calls_mode",
-                "display_name": "Calls",
-                "type": "dropdown",
-                "help_text": "Audio and video are not relayed between Mattermost Calls and Matrix. Presence announces calls in both directions (who started, who is in, how to join, when it ended). Presence and Element Call additionally lets /matrix call start a call that both sides can join through the Element Call URL below.",
-                "default": "presence",
-                "options": [
-                    {
-                        "display_name": "Off",
-                        "value": "off"
-                    },
-                    {
-                        "display_name": "Presence - announce calls on both sides [Recommended]",
-                        "value": "presence"
-                    },
-                    {
-                        "display_name": "Presence and Element Call - calls both sides can join",
-                        "value": "element_call"
-                    }
-                ]
+                "key": "welcome_email",
+                "display_name": "Email people their Matrix ID",
+                "type": "bool",
+                "help_text": "When /matrix welcome tells someone their Matrix ID in a direct message, also send it by email. Needs Mattermost's email (SMTP) settings to work; a failed email is logged and never stops the welcome. Off by default.",
+                "default": false
             },
             {
-                "key": "element_call_url",
-                "display_name": "Element Call URL",
-                "type": "text",
-                "help_text": "Where /matrix call sends people. May contain {room_id}, {room_name}, {display_name} and {user_id}, which are URL-escaped. Use the room address format of your Element Call deployment.",
-                "placeholder": "https://call.example.com/room?roomId={room_id}",
-                "default": ""
+                "key": "enable_mirror_mode",
+                "display_name": "Enable Mirror Mode (Experimental)",
+                "type": "bool",
+                "help_text": "⚠️ ADVANCED: Takes over a DEDICATED Matrix homeserver to mirror Mattermost. Creates real Matrix accounts (@username:server-name) with synced profiles so people can log in with Element. Requires the mirror-mode user namespace in the registration file.",
+                "default": false
             },
             {
-                "key": "element_url",
-                "display_name": "Element Web URL",
+                "key": "sync_user_profiles",
+                "display_name": "Sync User Profiles",
+                "type": "bool",
+                "help_text": "Automatically sync display names and avatars from Mattermost to Matrix in Mirror Mode.",
+                "default": true
+            },
+            {
+                "key": "mirror_mode_password",
+                "display_name": "Mirror Mode Shared Password (legacy)",
                 "type": "text",
-                "help_text": "Used for the Join in Element button on calls that start in Matrix. When empty the link goes through matrix.to.",
-                "placeholder": "https://chat.example.com",
-                "default": ""
+                "help_text": "Not recommended. When empty, mirrored Matrix accounts are created without any credentials and people claim them with /matrix claim or shared login. When set, every mirrored account gets this one password.",
+                "placeholder": "",
+                "default": "",
+                "secret": true
             },
             {
                 "key": "cutover_mode",
@@ -264,11 +259,19 @@
                 "default": false
             },
             {
-                "key": "sync_user_profiles",
-                "display_name": "Sync User Profiles",
+                "key": "history_include_bots",
+                "display_name": "Import bot and integration posts in /matrix history",
                 "type": "bool",
-                "help_text": "Automatically sync display names and avatars from Mattermost to Matrix in Mirror Mode.",
-                "default": true
+                "help_text": "When /matrix history copies a channel's past messages, also copy what bots and integrations (CI, alerts, webhooks) posted. They arrive as the bot's own Matrix account, and webhooks that override their name keep it. Off by default.",
+                "default": false
+            },
+            {
+                "key": "matrix_username_prefix",
+                "display_name": "Matrix User Prefix",
+                "type": "text",
+                "help_text": "Prefix for Mattermost accounts created for Matrix users (e.g. 'matrix' creates matrix:alice). Change only before any Matrix users have been bridged.",
+                "placeholder": "matrix",
+                "default": "matrix"
             },
             {
                 "key": "rate_limiting_mode",
@@ -300,15 +303,12 @@
                 ]
             },
             {
-                "key": "registration_download",
-                "display_name": "Matrix Application Service Registration",
-                "type": "custom",
-                "help_text": "Download the registration file for your Matrix homeserver.\n \n**Setup Instructions:**\n1. Save the settings on this page, then download the file using the button above\n2. Copy it to your Matrix homeserver (e.g. /data/mattermost-bridge-registration.yaml)\n3. Add the file path to homeserver.yaml under 'app_service_config_files'\n4. Restart your Matrix homeserver and run /matrix test in any channel\n\nSee the [Matrix Application Service spec](https://spec.matrix.org/v1.14/application-service-api/) for details."
-            },
-            {
-                "key": "homeserver_config",
-                "display_name": "Matrix Homeserver Configuration",
-                "type": "custom"
+                "key": "metrics_token",
+                "display_name": "Metrics Token",
+                "type": "generated",
+                "secret": true,
+                "help_text": "Bearer token for Prometheus to read /metrics. When empty, the metrics endpoint accepts the homeserver token instead, which gives whoever configures Prometheus the credential the homeserver uses; set a separate token to avoid that.",
+                "regenerate_help_text": "Generate a new token (update the Prometheus scrape configuration)"
             }
         ]
     }

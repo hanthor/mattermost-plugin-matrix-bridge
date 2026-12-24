@@ -108,21 +108,14 @@ func TestDirectMessages(t *testing.T) {
 		assert.False(t, bridged)
 	})
 
-	t.Run("a direct message started in Matrix does not become a Mattermost direct channel", func(t *testing.T) {
+	t.Run("a direct message from Matrix is declined while the setting is off", func(t *testing.T) {
 		alice := h.NewMatrixUser("alice")
 		room := alice.MustCreateRoom(t, map[string]any{"preset": "trusted_private_chat", "is_direct": true, "invite": []string{carolGhost}})
 		SendMatrixText(t, alice, room, "Hello Carol, from Matrix")
-		time.Sleep(8 * time.Second)
-
-		channels, _, err := h.Admin.GetChannelsForTeamForUser(ctx, h.Team.Id, carol.Id, false, "")
-		require.NoError(t, err)
-		bridged := false
-		for _, ch := range channels {
-			if ch.Type == model.ChannelTypeDirect && strings.Contains(ch.Name, carol.Id) && !strings.Contains(ch.Name, dave.Id) {
-				bridged = true
-			}
-		}
-		capabilities.Verify(t, "rooms.dm.in", bridged)
+		declined := WaitForMatrixEvent(t, alice, room, func(ev gjson.Result) bool {
+			return ev.Get("type").Str == "m.room.member" && ev.Get("state_key").Str == carolGhost && ev.Get("content.membership").Str == "leave"
+		})
+		assert.Contains(t, declined.Get("content.reason").Str, "not turned on", "the Matrix person is told why")
 	})
 }
 

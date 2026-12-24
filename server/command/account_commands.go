@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/store/kvstore"
 	"github.com/mattermost/mattermost/server/public/model"
 )
@@ -35,11 +34,11 @@ func (c *Handler) executeLinkCommand(args *model.CommandArgs) *model.CommandResp
 	return &model.CommandResponse{
 		ResponseType: model.CommandResponseTypeEphemeral,
 		Text: fmt.Sprintf("🔗 **Link your Matrix account**\n\n"+
-			"1. In your Matrix client, start a direct message with the bridge bot `@%s:<your Matrix server>`.\n"+
+			"1. In your Matrix client, start a direct message with the bridge bot `%s`.\n"+
 			"2. Send it: `!mattermost link %s`\n\n"+
 			"The code expires in 15 minutes. Afterwards your Matrix messages in bridged rooms post as you here, "+
 			"and `!mattermost login <access_token>` lets your Mattermost messages appear from your Matrix account.",
-			matrix.BridgeBotLocalpart, code),
+			c.plugin.BridgeBotUserID(), code),
 	}
 }
 

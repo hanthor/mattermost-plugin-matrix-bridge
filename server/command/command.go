@@ -14,12 +14,10 @@ const (
 	// Triggers
 	matrixCommandTrigger = "matrix"
 
-	// Main command usage
-	matrixCommandUsage = "Usage: /matrix [test|create|join|map|unmap|list|status|link|unlink|claim|call|history|migrate] [room_name|room_alias|room_id]"
-	linkCommandDesc    = "Link your Matrix account so you are one identity on both networks"
-	unlinkCommandDesc  = "Remove the link to your Matrix account"
-	claimCommandDesc   = "Mirror mode: take over your mirrored Matrix account"
-	callCommandDesc    = "Start a call in this bridged channel that Mattermost and Matrix users can both join"
+	linkCommandDesc   = "Link your Matrix account so you are one identity on both networks"
+	unlinkCommandDesc = "Remove the link to your Matrix account"
+	claimCommandDesc  = "Mirror mode: take over your mirrored Matrix account"
+	callCommandDesc   = "Start a call in this bridged channel that Mattermost and Matrix users can both join"
 
 	// Subcommand descriptions for autocomplete
 	testCommandDesc    = "Test Matrix server connection and configuration"
@@ -42,7 +40,6 @@ const (
 
 	// Error messages
 	matrixClientNotConfigured = "❌ Matrix client not configured. Please configure Matrix settings in System Console."
-	unknownSubcommandError    = "Unknown subcommand. Use: test, create, map, unmap, invite, list, status, or migrate"
 
 	// Status messages
 	autoJoinSuccess     = "\n\n✅ **Auto-joined** Matrix room successfully!"
@@ -109,6 +106,7 @@ const (
 // never drifts from what the plugin actually registers.
 func buildMatrixAutocompleteData() *model.AutocompleteData {
 	matrixData := model.NewAutocompleteData(matrixCommandTrigger, "[subcommand]", "Matrix bridge commands")
+	matrixData.AddCommand(model.NewAutocompleteData("help", "", "List the commands you can use"))
 	matrixData.AddCommand(model.NewAutocompleteData("test", "", testCommandDesc))
 
 	// Create command with argument completion
@@ -152,12 +150,14 @@ func buildMatrixAutocompleteData() *model.AutocompleteData {
 	matrixData.AddCommand(model.NewAutocompleteData("encryption-backup-key", "", "Show the key that protects the bridge's encryption key backup, to keep elsewhere"))
 	matrixData.AddCommand(model.NewAutocompleteData("encryption-verify", "[confirm]", "Verify the bridge's encryption device so clients stop warning about it (shows a recovery key once)"))
 	matrixData.AddCommand(model.NewAutocompleteData("doctor", "", "Check the bridge setup and this channel, with what to fix"))
+	matrixData.AddCommand(model.NewAutocompleteData("metrics", "", "Show the bridge's counters"))
 	matrixData.AddCommand(model.NewAutocompleteData("retry", "", "Replay changes that could not be delivered across the bridge"))
-	dmCmd := model.NewAutocompleteData("dm", "[on|off|status]", "Allow your direct messages to be bridged to Matrix (only if everyone in the conversation agrees)")
+	dmCmd := model.NewAutocompleteData("dm", "[on|off|status|@user:server]", "Private conversations with people on Matrix")
 	dmCmd.AddStaticListArgument("action", false, []model.AutocompleteListItem{
-		{Item: "on", HelpText: "Agree to bridge your direct and group messages"},
+		{Item: "on", HelpText: "Let your direct and group messages be bridged, and people on Matrix write to you"},
 		{Item: "off", HelpText: "Stop bridging them"},
 		{Item: "status", HelpText: "Show your setting"},
+		{Item: "@user:server", HelpText: "Start a conversation with someone on Matrix"},
 	})
 	matrixData.AddCommand(dmCmd)
 	matrixData.AddCommand(model.NewAutocompleteData("erase", "<username> [confirm]", "Redact a person's bridged messages in Matrix and remove their bridge account"))
@@ -239,10 +239,7 @@ func (c *Handler) getMatrixClientOrError() (*matrix.Client, *model.CommandRespon
 func (c *Handler) executeMatrixCommand(args *model.CommandArgs) *model.CommandResponse {
 	fields := strings.Fields(args.Command)
 	if len(fields) < 2 {
-		return &model.CommandResponse{
-			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         matrixCommandUsage,
-		}
+		return c.executeHelp(args)
 	}
 
 	subcommand := fields[1]
@@ -252,6 +249,8 @@ func (c *Handler) executeMatrixCommand(args *model.CommandArgs) *model.CommandRe
 	}
 
 	switch subcommand {
+	case "help":
+		return c.executeHelp(args)
 	case "test":
 		return c.executeTestCommand(args)
 	case "join":
@@ -441,7 +440,7 @@ func (c *Handler) executeMatrixCommand(args *model.CommandArgs) *model.CommandRe
 	default:
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         unknownSubcommandError,
+			Text:         unknownSubcommand(subcommand),
 		}
 	}
 }
@@ -455,10 +454,6 @@ func (c *Handler) checkCommandPermission(args *model.CommandArgs, subcommand str
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}
 	}
 
-	isSystemAdmin := func() bool {
-		return c.pluginAPI.HasPermissionTo(args.UserId, model.PermissionManageSystem)
-	}
-
 	switch subcommand {
 	case "create", "map", "join":
 		if c.plugin.MirrorStatus().Cutover {
@@ -468,16 +463,11 @@ func (c *Handler) checkCommandPermission(args *model.CommandArgs, subcommand str
 
 	switch subcommand {
 	case "map_user", "backfill", "migrate", "metrics", "history", "migrate-team", "welcome", "erase", "retry", "doctor", "encryption-verify", "encryption-backup-key":
-		if !isSystemAdmin() {
+		if !c.isSystemAdmin(args.UserId) {
 			return deny("❌ Only system administrators can run `/matrix " + subcommand + "`.")
 		}
 	case "create", "map", "unmap", "join", "repair", "invite":
-		if isSystemAdmin() {
-			return nil
-		}
-		canManage := c.pluginAPI.HasPermissionToChannel(args.UserId, args.ChannelId, model.PermissionManagePublicChannelProperties) ||
-			c.pluginAPI.HasPermissionToChannel(args.UserId, args.ChannelId, model.PermissionManagePrivateChannelProperties)
-		if !canManage {
+		if !c.isSystemAdmin(args.UserId) && !c.canManageChannel(args.UserId, args.ChannelId) {
 			return deny("❌ You need permission to manage this channel to run `/matrix " + subcommand + "`.")
 		}
 	}
