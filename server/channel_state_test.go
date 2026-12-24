@@ -58,3 +58,12 @@ func TestDirectMessagesAreLeftAlone(t *testing.T) {
 	_, known := p.loadChannelState("dm")
 	assert.False(t, known)
 }
+
+func TestTheArchivedPostIsBelievedBeforeTheChannelIsArchived(t *testing.T) {
+	open, archived := &model.Channel{Id: "c"}, &model.Channel{Id: "c", DeleteAt: 5}
+	assert.NotZero(t, channelAsAnnounced(open, model.PostTypeChannelDeleted).DeleteAt)
+	assert.Zero(t, open.DeleteAt, "the original is left alone")
+	assert.EqualValues(t, 5, channelAsAnnounced(archived, model.PostTypeChannelDeleted).DeleteAt)
+	assert.Zero(t, channelAsAnnounced(archived, model.PostTypeChannelRestored).DeleteAt)
+	assert.Zero(t, channelAsAnnounced(open, model.PostTypeHeaderChange).DeleteAt)
+}

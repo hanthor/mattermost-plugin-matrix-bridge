@@ -131,7 +131,8 @@ func TestOnlySystemAdminsCanCutOver(t *testing.T) {
 func TestCutoverReportComparesBothSides(t *testing.T) {
 	p, api := newCutoverPlugin(t)
 	api.On("GetChannelStats", mock.Anything).Return(&model.ChannelStats{MemberCount: 5}, nil)
-	post := &model.Post{Id: "p1", ChannelId: "c1", CreateAt: 10, Message: "not yet in the room"}
+	post := &model.Post{UserId: "author", Id: "p1", ChannelId: "c1", CreateAt: 10, Message: "not yet in the room"}
+	api.On("GetUser", "author").Return(&model.User{Id: "author"}, nil)
 	api.On("GetPostsForChannel", "c1", 0, historyPageSize).Return(&model.PostList{Order: []string{"p1"}, Posts: map[string]*model.Post{"p1": post}}, nil)
 	api.On("GetPostsForChannel", "c1", 1, historyPageSize).Return(&model.PostList{}, nil)
 	api.On("GetPostsForChannel", "c2", 0, historyPageSize).Return(&model.PostList{}, nil)

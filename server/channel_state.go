@@ -193,13 +193,36 @@ func isChannelStatePost(postType string) bool {
 // syncChannelStateByID is syncChannelState for a channel ID, safe to run in the
 // background.
 func (p *Plugin) syncChannelStateByID(channelID string) {
+	p.syncChannelStateFromPost(channelID, "")
+}
+
+// syncChannelStateFromPost brings the room up to date after a system post that
+// announces a change, safe to run in the background. Servers before 11.7 have
+// no hook for archiving and write the post before they archive the channel, so
+// the post's word is taken over what the channel still says.
+func (p *Plugin) syncChannelStateFromPost(channelID, postType string) {
 	defer func() { _ = recover() }()
 	if p.matrixClient == nil || p.kvstore == nil {
 		return
 	}
 	if channel, appErr := p.API.GetChannel(channelID); appErr == nil && channel != nil {
-		p.syncChannelStateFrom(channel, true)
+		p.syncChannelStateFrom(channelAsAnnounced(channel, postType), true)
 	}
+}
+
+// channelAsAnnounced returns the channel with the archived state its system
+// post announces.
+func channelAsAnnounced(channel *model.Channel, postType string) *model.Channel {
+	next := *channel
+	switch postType {
+	case model.PostTypeChannelDeleted:
+		if next.DeleteAt == 0 {
+			next.DeleteAt = model.GetMillis()
+		}
+	case model.PostTypeChannelRestored:
+		next.DeleteAt = 0
+	}
+	return &next
 }
 
 // ChannelWillBeUpdated is called before a channel's name, header or purpose
