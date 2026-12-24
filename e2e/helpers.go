@@ -215,3 +215,30 @@ func FindBridgedRoomForChannel(t *testing.T, bot *client.CSAPI, channelID string
 	}
 	return ""
 }
+
+// latestPostID is the newest post of a channel.
+func latestPostID(t *testing.T, h *Harness, channelID string) string {
+	t.Helper()
+	posts, _, err := h.Admin.GetPostsForChannel(context.Background(), channelID, 0, 1, "", false, false)
+	require.NoError(t, err)
+	if len(posts.Order) == 0 {
+		return ""
+	}
+	return posts.Order[0]
+}
+
+// linkAccounts links a Matrix user to a Mattermost user the way people do it:
+// a code from /matrix link, sent to the bridge bot.
+func linkAccounts(t *testing.T, h *Harness, matrixUser *client.CSAPI, mattermostUser *model.Client4, channelID string) {
+	t.Helper()
+	resp, _, err := mattermostUser.ExecuteCommand(context.Background(), channelID, "/matrix link")
+	require.NoError(t, err)
+	require.Contains(t, resp.Text, h.BridgeBotUserID(), "the instructions name the bot to write to")
+	m := linkCodePattern.FindStringSubmatch(resp.Text)
+	require.Len(t, m, 2, "link command must contain the code: %s", resp.Text)
+	dm := matrixUser.MustCreateRoom(t, map[string]interface{}{"preset": "private_chat", "is_direct": true, "invite": []string{h.BridgeBotUserID()}})
+	SendMatrixText(t, matrixUser, dm, "!mattermost link "+m[1])
+	WaitForMatrixEvent(t, matrixUser, dm, func(ev gjson.Result) bool {
+		return ev.Get("sender").Str == h.BridgeBotUserID() && strings.Contains(ev.Get("content.body").Str, "Linked to Mattermost user")
+	})
+}

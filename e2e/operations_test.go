@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -60,10 +61,17 @@ func TestOperations(t *testing.T) {
 		status, _ = call(http.MethodGet, "/metrics", "not-the-token", "")
 		assert.Equal(t, http.StatusForbidden, status)
 
-		status, body := call(http.MethodGet, "/metrics", h.HSToken, "")
+		// The message is visible in the room a moment before the bridge has the
+		// homeserver's answer and counts it.
+		var body string
+		counted := regexp.MustCompile(`matrix_bridge_messages_to_matrix_total [1-9]`)
+		TryFor(probeTimeout, func() bool {
+			status, body = call(http.MethodGet, "/metrics", h.HSToken, "")
+			return status == http.StatusOK && counted.MatchString(body)
+		})
 		require.Equal(t, http.StatusOK, status, body)
 		assert.Contains(t, body, "# TYPE matrix_bridge_messages_to_matrix_total counter")
-		assert.Regexp(t, `matrix_bridge_messages_to_matrix_total [1-9]`, body)
+		assert.Regexp(t, counted, body)
 		assert.Contains(t, body, "matrix_bridge_rate_limit_factor 1")
 		capabilities.Verify(t, "ops.metrics", strings.Contains(body, "matrix_bridge_messages_to_matrix_total"))
 	})

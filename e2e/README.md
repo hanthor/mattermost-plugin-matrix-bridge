@@ -31,6 +31,7 @@ Useful variables:
 | Variable | Purpose |
 |----------|---------|
 | `COMPLEMENT_BASE_IMAGE` | Homeserver image under test (any Complement-compatible image). |
+| `E2E_NAMESPACE` | Name for the containers of this run (default `mmbridge`). Give each run its own when several share a machine; otherwise they remove each other's containers. |
 | `E2E_PLUGIN_BUNDLE` | Path to a plugin `.tar.gz`; defaults to the newest file in `../dist`. |
 | `E2E_MATTERMOST_IMAGE` | Mattermost image, default `mattermost/mattermost-enterprise-edition:12.1.0`. |
 | `E2E_POSTGRES_IMAGE` | Postgres image, default `postgres:16-alpine`. |

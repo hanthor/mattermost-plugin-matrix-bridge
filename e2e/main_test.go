@@ -12,11 +12,18 @@
 package e2e
 
 import (
+	"os"
 	"testing"
 
 	"github.com/matrix-org/complement"
 )
 
 func TestMain(m *testing.M) {
-	complement.TestMain(m, "mmbridge")
+	// Complement names and cleans up containers by namespace: runs that share a
+	// machine need one each.
+	namespace := os.Getenv("E2E_NAMESPACE")
+	if namespace == "" {
+		namespace = "mmbridge"
+	}
+	complement.TestMain(m, namespace)
 }

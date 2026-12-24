@@ -49,19 +49,20 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Files, images, audio, video | Matrix → Mattermost | ✅ | Downloaded through authenticated media endpoints. |
 | Stickers (m.sticker) | Matrix → Mattermost | ✅ | A sticker is posted as an image attachment. |
 | Location (m.location) | Matrix → Mattermost | ✅ | A location is posted as a link to OpenStreetMap with the shared label. |
-| Polls (MSC3381) | Matrix → Mattermost | 🟡 | A poll start is posted as its question and numbered options. Votes are not relayed. |
+| Polls (MSC3381) | Matrix → Mattermost | ✅ | A poll is posted as its question and numbered options with a running tally (hidden until the end for an undisclosed poll). Votes, changed votes and the end of the poll in Matrix update the post. |
+| Voting in a Matrix poll | Mattermost → Matrix | ✅ | Reacting to the poll's post with an option's number (one to ten) votes in the room as the person's account; taking the reaction away takes the vote back. With more reactions than the poll allows, the latest count. Options after the tenth can only be chosen in Matrix. Mattermost has no polls of its own, so none are sent the other way. |
 
 ## Ephemeral
 
 | Capability | Direction | Status | Notes |
 |---|---|---|---|
-| Typing notifications | Mattermost → Matrix | ✅ | Needs Send Typing, Presence and Read Receipts to be on. A small bot (matrix-bridge-events) joins bridged channels, reads the server's typing events and shows the person typing in the room. In a cluster one server does it. |
+| Typing notifications | Mattermost → Matrix | ✅ | Needs Sync Typing, Presence and Read State to be on. A small bot (matrix-bridge-events) joins bridged channels, reads the server's typing events and shows the person typing in the room. In a cluster one server does it. |
 | Typing notifications | Matrix → Mattermost | ✅ | Requires receive_ephemeral in the registration. |
 | Presence / status | Mattermost → Matrix | ✅ | Needs the same setting. Online, away and do-not-disturb become online, unavailable and unavailable; checked every 30 seconds (adjustable). |
 | Presence / status | Matrix → Mattermost | ✅ |  |
 | Custom status ↔ presence status_msg | Mattermost → Matrix | ✅ | Needs the same setting. The custom status (emoji and text) becomes the presence status message; expired ones are cleared. |
-| Read receipts | Mattermost → Matrix | ✅ | Needs the same setting. People who viewed a recently active channel after the latest bridged message get a read receipt on it, checked every 30 seconds. The other direction needs a Mattermost API that does not exist. |
-| Read receipts | Matrix → Mattermost | ❌ | Mattermost has no plugin API to mark a channel viewed for another user. |
+| Read receipts | Mattermost → Matrix | ✅ | Needs the same setting. People who viewed a recently active channel after the latest bridged message get a read receipt on it, checked every 30 seconds. |
+| Read receipts | Matrix → Mattermost | ✅ | Needs the same setting and a linked account (/matrix link): when the person has read a room up to its latest message in Matrix, the channel is marked read in Mattermost too. Mattermost can only mark a whole channel, so a receipt for an earlier message changes nothing. Read receipts of people without a Mattermost account have nowhere to go. |
 
 ## Users
 
@@ -72,7 +73,6 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Deactivated users leave rooms | Mattermost → Matrix | ✅ | A deactivated person's ghost or unclaimed mirror account leaves every bridged room; with an admin token the mirror account is also deactivated on the homeserver. A claimed account is the person's own and is left alone. |
 | Self-service account linking | Matrix → Mattermost | ✅ | /matrix link issues a code; "!mattermost link <code>" to the bridge bot binds the accounts. Linked Matrix users post as their real Mattermost account. |
 | Double puppeting (use my own Matrix account) | Mattermost → Matrix | ✅ | "!mattermost login <access_token>" lets the bridge send as the linked Matrix account. |
-| Automatic linking through shared SSO (OIDC / Matrix Authentication Service) | Mattermost → Matrix | ❌ | Match accounts by verified email from a shared identity provider so linking is zero-touch. |
 | Bridge panel in Mattermost (channel status, your Matrix account, claim, link, call) | Mattermost → Matrix | ✅ | An icon in the Mattermost app bar opens a side panel backed by the plugin's /api/v1 routes; everything in it is also available as a slash command. |
 
 ## Mattermost clients
@@ -137,7 +137,8 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Tombstone ↔ archive | Matrix → Mattermost | ✅ | A tombstoned room archives its channel. |
 | Direct and group messages between Mattermost users | Mattermost → Matrix | ✅ | Opt-in: an administrator turns on Bridge Direct Messages and everyone in a conversation runs /matrix dm on; then new messages go to a private Matrix room. /matrix dm off unbridges. Earlier messages are not copied. |
 | Direct and group message rooms start encrypted | Mattermost → Matrix | ✅ | With Bridge Encrypted Rooms and Create Direct Message Rooms Encrypted both on, the room the bridge creates for a direct or group conversation (after everyone agreed with /matrix dm on) has end-to-end encryption from the start, so the homeserver holds only ciphertext. Off by default; ignored while the encryption device is not running. |
-| Direct messages | Matrix → Mattermost | ❌ | Mattermost refuses direct channels with remote users ("Cannot create a direct channel with a remote user"), so a DM started in Matrix cannot be created; needs a different account model for Matrix users. |
+| Direct messages started in Matrix | Matrix → Mattermost | ✅ | Needs Bridge Direct Messages. An invitation waits until the Mattermost person runs /matrix dm on (they are told by the matrixbridge bot); /matrix dm off declines and ends conversations, and the Matrix person sees it. Mattermost refuses direct channels with remote users, so the conversation is a private channel named after the Matrix person, with just the two of them, that notifies like a direct message; for a linked account it is an ordinary direct message. What was written before accepting is brought over, except in an encrypted room. |
+| Starting a direct message with someone on Matrix | Mattermost → Matrix | ✅ | /matrix dm @name:server.example invites the person to a private room and opens the same kind of private channel. Needs Bridge Direct Messages. |
 | Team ↔ space | Mattermost → Matrix | ✅ | Spaces are created by /matrix backfill and rooms are added to them; a person who joins or leaves the team has their account join or leave the space. |
 | End-to-end encrypted rooms: reading | Matrix → Mattermost | ✅ | With "Bridge Encrypted Rooms" on, the bridge bot holds a device and the room keys, decrypts what Matrix people send, and posts it. Encryption ends at the bridge (docs/ENCRYPTION.md). Off by default; with it off, encrypted rooms are refused instead. |
 | End-to-end encrypted rooms: writing | Mattermost → Matrix | ✅ | Mattermost posts are encrypted with the bot's room key before they leave, so the homeserver only holds ciphertext. Messages, reactions and attachments; Matrix clients show the sender as the bridge's device, not as verified. |
@@ -160,7 +161,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Import a Matrix room's history into Mattermost | Matrix → Mattermost | ✅ | /matrix history from-matrix (preview, then confirm, optionally limit=N) copies the room's earlier messages into the channel as the people who wrote them, with their original times, the latest edit of each message applied, and reactions. Events already imported, the bridge's own and ones that cannot be read (encrypted without keys) are skipped and counted. Safe to repeat; each run reads up to 2,000 events. Files larger than the limit are announced. Threads follow the live path. |
 | Panel lists who is in the Matrix room | Mattermost → Matrix | ✅ | The bridge panel lists the room's members with their Matrix ID and homeserver, marking people on Matrix, accounts the bridge runs for Mattermost people, and the bridge bot. |
 | Structure backfill (users, teams, channels) | Mattermost → Matrix | ✅ | /matrix backfill creates ghosts, spaces and rooms. /matrix backfill structure goes through every bridged channel and brings its room up to date: name and topic (restoring a room that drifted), bridge information and widget, channel admins as power levels, pinned posts, and the custom emoji as the room's emoji pack (MSC2545). It is safe to repeat. Direct and group messages are not backfilled: they are bridged only for people who opted in with /matrix dm. |
-| Message history import with original timestamps | Mattermost → Matrix | 🟡 | /matrix history (preview, then confirm) replays a channel's posts into its room oldest first, as their authors, with the original time, threads intact and safe to repeat. Not yet: attachments, reactions, edits history, direct messages, a bulk mode for very large histories. Accounts that use their own token (double puppeting) show the import time. |
+| Message history import with original timestamps | Mattermost → Matrix | 🟡 | /matrix history (preview, then confirm) replays a channel's posts into its room oldest first, as their authors, with the original time, threads intact and safe to repeat. Attachments and reactions are included (see below). Not yet: earlier versions of edited messages, direct messages, a bulk mode for very large histories. Accounts that use their own token (double puppeting) show the import time. |
 | History import: attachments and reactions | Mattermost → Matrix | ✅ | Files are uploaded with their message and reactions are replayed from the people who reacted, all with their original times. Edits are imported as the latest text. |
 | History import into an encrypted room | Mattermost → Matrix | ✅ | /matrix history into a room with end-to-end encryption sends the past messages encrypted (the homeserver holds only ciphertext), as their authors, with the time they were written. |
 
@@ -200,7 +201,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 
 ## Totals
 
-- ✅ supported: 103
-- 🟡 partial: 4
-- ❌ gap: 5
+- ✅ supported: 108
+- 🟡 partial: 3
+- ❌ gap: 2
 - — n/a: 0

@@ -22,7 +22,6 @@ var verifyCall = regexp.MustCompile(`capabilities\.Verify\(t, "([^"]+)"`)
 var notProbed = map[string]string{
 	"calls.media":      "audio and video relay is not planned; there is no behavior to observe",
 	"calls.recordings": "needs the Mattermost Calls plugin and a recorded call, which the stack does not run",
-	"identity.sso":     "automatic linking by verified email in ghost mode is not built; shared login is mirror.sso_provider",
 }
 
 func TestEveryCapabilityIsProbedByATest(t *testing.T) {
