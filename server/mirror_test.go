@@ -48,7 +48,10 @@ type fakeSynapse struct {
 	joinedRooms []string
 	botPower    int
 	members     []string // joined_members of any room
+	people      []string // members of any room, invited ones included
 	reactions   []fakeSent
+	votes       []fakeSent                // poll responses; Body is the chosen answers
+	events      map[string]map[string]any // answered by /event/<id>
 	deactivated []string
 	// sent records the messages sent to rooms, in order.
 	sent   []fakeSent
@@ -121,6 +124,22 @@ func newFakeSynapse(t *testing.T, natives ...string) *fakeSynapse {
 				Body: fmt.Sprint(relates["key"]), Content: content,
 			})
 			_ = json.NewEncoder(w).Encode(map[string]string{"event_id": fmt.Sprintf("$re%d", len(f.reactions))})
+		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/send/org.matrix.msc3381.poll.response/"):
+			var content map[string]any
+			_ = json.Unmarshal(body, &content)
+			block, _ := content["org.matrix.msc3381.poll.response"].(map[string]any)
+			f.votes = append(f.votes, fakeSent{
+				Room: roomFromPath(r.URL.Path), UserID: r.URL.Query().Get("user_id"), Body: fmt.Sprint(block["answers"]), Content: content,
+			})
+			_ = json.NewEncoder(w).Encode(map[string]string{"event_id": fmt.Sprintf("$vote%d", len(f.votes))})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/event/"):
+			ev, ok := f.events[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"errcode":"M_NOT_FOUND","error":"no such event"}`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(ev)
 		case r.Method == http.MethodPut && (strings.Contains(r.URL.Path, "/account_data/") || strings.Contains(r.URL.Path, "/tags/")):
 			f.accountData = append(f.accountData, r.URL.Query().Get("user_id")+" "+r.URL.Path+" "+string(body))
 			_, _ = w.Write([]byte(`{}`))
@@ -138,6 +157,12 @@ func newFakeSynapse(t *testing.T, natives ...string) *fakeSynapse {
 				return
 			}
 			_, _ = w.Write([]byte(`{"duration_ms":12}`))
+		case strings.HasSuffix(r.URL.Path, "/members"):
+			chunk := []any{}
+			for _, id := range f.people {
+				chunk = append(chunk, map[string]any{"state_key": id, "content": map[string]any{"membership": "invite"}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"chunk": chunk})
 		case strings.HasSuffix(r.URL.Path, "/joined_members"):
 			joined := map[string]any{}
 			for _, id := range f.members {

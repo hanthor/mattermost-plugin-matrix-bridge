@@ -18,9 +18,9 @@ func (p *Plugin) processEphemeralEvent(event MatrixEvent) error {
 		return p.handleMatrixTyping(event)
 	case "m.presence":
 		return p.handleMatrixPresence(event)
+	case "m.receipt":
+		return p.handleMatrixReceipt(event)
 	default:
-		// m.receipt has no Mattermost equivalent a plugin can set on behalf of
-		// another user, so read receipts are intentionally not bridged.
 		return nil
 	}
 }

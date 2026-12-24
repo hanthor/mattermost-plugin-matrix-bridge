@@ -58,6 +58,17 @@ type Plugin struct {
 	roomMappingCache    *Cache
 	roomMembershipCache *Cache
 
+	// dmMu guards the lists of direct message invitations waiting for an answer.
+	dmMu sync.Mutex
+
+	// pollMu serialises changes to a poll's votes on this node.
+	pollMu sync.Mutex
+
+	// readMu handles read receipts from Matrix one at a time; markRead replaces
+	// the REST call in tests.
+	readMu   sync.Mutex
+	markRead channelReader
+
 	// bridgeInfoMu serialises bridge-information updates.
 	bridgeInfoMu sync.Mutex
 
@@ -513,6 +524,9 @@ func (p *Plugin) ChannelHasBeenCreated(_ *plugin.Context, channel *model.Channel
 	if !isPublic && channel.Type != model.ChannelTypePrivate {
 		// Ignore DMs, GM, etc. for now, only handle standard channels
 		return
+	}
+	if isMatrixDMChannel(channel) {
+		return // the conversation already has its room
 	}
 
 	p.logger.LogInfo("New channel created, creating Matrix room", "channel_id", channel.Id, "channel_name", channel.Name, "type", channel.Type)

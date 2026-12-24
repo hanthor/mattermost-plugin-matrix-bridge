@@ -68,43 +68,9 @@ func locationText(content map[string]any) (string, bool) {
 
 // pollText writes a poll start event as its question and numbered options.
 func pollText(content map[string]any) (string, bool) {
-	poll, _ := content[pollStartUnstable].(map[string]any)
-	if poll == nil {
-		poll, _ = content[pollStartStable].(map[string]any)
-	}
-	if poll == nil {
+	st, ok := parsePoll(content)
+	if !ok {
 		return "", false
 	}
-	text := func(m map[string]any) string {
-		for _, key := range []string{"org.matrix.msc1767.text", "m.text", "body"} {
-			if s, ok := m[key].(string); ok && s != "" {
-				return s
-			}
-			if arr, ok := m[key].([]any); ok && len(arr) > 0 {
-				if first, ok := arr[0].(map[string]any); ok {
-					if s, ok := first["body"].(string); ok {
-						return s
-					}
-				}
-			}
-		}
-		return ""
-	}
-	question, _ := poll["question"].(map[string]any)
-	q := text(question)
-	if q == "" {
-		return "", false
-	}
-	var sb strings.Builder
-	sb.WriteString("📊 **" + q + "**")
-	answers, _ := poll["answers"].([]any)
-	for i, a := range answers {
-		if am, ok := a.(map[string]any); ok {
-			if label := text(am); label != "" {
-				sb.WriteString(fmt.Sprintf("\n%d. %s", i+1, label))
-			}
-		}
-	}
-	sb.WriteString("\n_Vote in Matrix; votes are not shown here._")
-	return sb.String(), true
+	return st.text(), true
 }

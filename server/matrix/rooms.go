@@ -95,8 +95,14 @@ func (c *Client) JoinRoomAsUser(roomIdentifier, userID string) error {
 	return nil
 }
 
-// InviteUserToRoom invites a user to a Matrix room
+// InviteUserToRoom invites a user to a Matrix room, as the bridge bot.
 func (c *Client) InviteUserToRoom(roomID, userID string) error {
+	return c.InviteUserToRoomAs(roomID, userID, "")
+}
+
+// InviteUserToRoomAs invites a user to a room as one of the bridge's accounts,
+// for rooms the bot is not in. An empty inviterID means the bot.
+func (c *Client) InviteUserToRoomAs(roomID, userID, inviterID string) error {
 	if c.serverURL == "" || c.asToken == "" {
 		return errors.New("matrix client not configured")
 	}
@@ -128,7 +134,7 @@ func (c *Client) InviteUserToRoom(roomID, userID string) error {
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.asToken)
+	c.authorize(req, inviterID)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -317,6 +323,12 @@ func (c *Client) joinGhostUserWithFallback(roomID, ghostUserID string) error {
 
 // LeaveRoomAsUser makes the given (ghost) user leave a room.
 func (c *Client) LeaveRoomAsUser(roomID, userID string) error {
+	return c.LeaveRoomWithReason(roomID, userID, "")
+}
+
+// LeaveRoomWithReason makes a user leave a room, or decline an invitation to
+// it, with a reason that Matrix clients show.
+func (c *Client) LeaveRoomWithReason(roomID, userID, reason string) error {
 	if c.serverURL == "" || c.asToken == "" {
 		return errors.New("matrix client not configured")
 	}
@@ -327,7 +339,15 @@ func (c *Client) LeaveRoomAsUser(roomID, userID string) error {
 	}
 	requestURL := c.serverURL + endpoint
 
-	req, err := http.NewRequest("POST", requestURL, bytes.NewBuffer([]byte("{}")))
+	payload := map[string]string{}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	leaveBody, err := json.Marshal(payload)
+	if err != nil {
+		return errors.Wrap(err, "failed to marshal leave request")
+	}
+	req, err := http.NewRequest("POST", requestURL, bytes.NewBuffer(leaveBody))
 	if err != nil {
 		return errors.Wrap(err, "failed to create leave request")
 	}
@@ -433,7 +453,7 @@ func (c *Client) CreateRoom(name, topic, serverDomain string, publish bool, matt
 				},
 			},
 			{
-				"type":      "com.mattermost.bridge.channel",
+				"type":      mattermostChannelStateType,
 				"state_key": "",
 				"content": map[string]any{
 					"mattermost_channel_id": mattermostChannelID,
@@ -961,52 +981,78 @@ func (c *Client) PublishRoomToDirectory(roomID string, publish bool) error {
 	return nil
 }
 
-// GetMattermostChannelID retrieves the Mattermost channel ID from the Matrix room's custom state.
+// GetMattermostChannelID retrieves the Mattermost channel ID the bridge wrote
+// into a room it created. Anyone with enough power in a room can write state,
+// and the bot accepts invitations to any room, so the state counts only when
+// the bridge bot is its author: otherwise a Matrix user could point a room of
+// their own at a private channel and post into it.
 // Returns the channel ID if found, or empty string if not set.
 func (c *Client) GetMattermostChannelID(roomID string) (string, error) {
 	if c.serverURL == "" || c.asToken == "" {
 		return "", errors.New("matrix client not configured")
 	}
 
-	url := c.serverURL + "/_matrix/client/v3/rooms/" + url.PathEscape(roomID) + "/state/com.mattermost.bridge.channel/"
-
-	req, err := http.NewRequest("GET", url, nil)
-	if err != nil {
-		return "", errors.Wrap(err, "failed to create room state request")
+	base := c.serverURL + "/_matrix/client/v3/rooms/" + url.PathEscape(roomID) + "/state"
+	type channelState struct {
+		Type     string `json:"type"`
+		Sender   string `json:"sender"`
+		StateKey string `json:"state_key"`
+		Content  struct {
+			MattermostChannelID string `json:"mattermost_channel_id"`
+		} `json:"content"`
+		// MattermostChannelID is set when the homeserver ignores
+		// format=event and answers with the content alone.
+		MattermostChannelID string `json:"mattermost_channel_id"`
+	}
+	trusted := func(s channelState) string {
+		if !c.isBridgeBot(s.Sender) {
+			c.logger.LogWarn("Ignoring a channel mapping in a room's state that the bridge did not write", "room_id", roomID, "sender", s.Sender)
+			return ""
+		}
+		return s.Content.MattermostChannelID
 	}
 
-	req.Header.Set("Authorization", "Bearer "+c.asToken)
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", errors.Wrap(err, "failed to send room state request")
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode == http.StatusNotFound {
+	var state channelState
+	status, err := c.getJSON(base+"/"+mattermostChannelStateType+"/?format=event", &state)
+	switch {
+	case err != nil:
+		return "", errors.Wrap(err, "failed to get room state")
+	case status == http.StatusNotFound:
 		// State event doesn't exist - this is normal for non-Mattermost rooms
+		return "", nil
+	case status != http.StatusOK:
+		return "", fmt.Errorf("failed to get room state: %d", status)
+	case state.Sender != "":
+		return trusted(state), nil
+	case state.MattermostChannelID == "":
 		return "", nil
 	}
 
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return "", fmt.Errorf("failed to get room state: %d %s", resp.StatusCode, string(body))
-	}
-
-	body, err := io.ReadAll(resp.Body)
+	// The author is only in the full event: read the whole state instead.
+	var all []channelState
+	status, err = c.getJSON(base, &all)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to read room state response")
+		return "", errors.Wrap(err, "failed to get room state")
 	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("failed to get room state: %d", status)
+	}
+	for _, s := range all {
+		if s.Type == mattermostChannelStateType && s.StateKey == "" {
+			return trusted(s), nil
+		}
+	}
+	return "", nil
+}
 
-	var stateContent struct {
-		MattermostChannelID string `json:"mattermost_channel_id"`
-		CreatedAt           int64  `json:"created_at"`
-	}
-	if err := json.Unmarshal(body, &stateContent); err != nil {
-		return "", errors.Wrap(err, "failed to unmarshal room state response")
-	}
+// mattermostChannelStateType is the state event that names the Mattermost
+// channel of a room the bridge created.
+const mattermostChannelStateType = "com.mattermost.bridge.channel"
 
-	return stateContent.MattermostChannelID, nil
+// isBridgeBot reports whether a Matrix user ID is the bridge's bot.
+func (c *Client) isBridgeBot(userID string) bool {
+	domain, err := c.extractServerDomain()
+	return err == nil && domain != "" && userID == "@"+BridgeBotLocalpart+":"+domain
 }
 
 // RemoveMattermostChannelID removes the Mattermost channel ID from the Matrix room's custom state.
@@ -1088,4 +1134,43 @@ func (c *Client) membershipOf(roomID, userID string) (string, error) {
 		return "", errors.Wrap(err, "failed to parse membership")
 	}
 	return ev.Membership, nil
+}
+
+// RoomPeople lists everyone who is in a room or invited to it, as seen by one
+// of the bridge's accounts in it.
+func (c *Client) RoomPeople(roomID, asUser string) ([]string, error) {
+	if c.serverURL == "" || c.asToken == "" {
+		return nil, errors.New("matrix client not configured")
+	}
+	req, err := http.NewRequest(http.MethodGet, c.serverURL+"/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/members", nil)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to create request")
+	}
+	c.authorize(req, asUser)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list a room's members")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("failed to list a room's members: %d", resp.StatusCode)
+	}
+	var out struct {
+		Chunk []struct {
+			StateKey string `json:"state_key"`
+			Content  struct {
+				Membership string `json:"membership"`
+			} `json:"content"`
+		} `json:"chunk"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
+		return nil, errors.Wrap(err, "failed to read a room's members")
+	}
+	var people []string
+	for _, m := range out.Chunk {
+		if m.Content.Membership == "join" || m.Content.Membership == "invite" {
+			people = append(people, m.StateKey)
+		}
+	}
+	return people, nil
 }

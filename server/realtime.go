@@ -259,7 +259,7 @@ func (p *Plugin) ensureBotInChannel(botID, channelID string) {
 		return
 	}
 	channel, appErr := p.API.GetChannel(channelID)
-	if appErr != nil || channel == nil || channel.DeleteAt != 0 || channel.IsGroupOrDirect() {
+	if appErr != nil || channel == nil || channel.DeleteAt != 0 || channel.IsGroupOrDirect() || p.isDirectConversation(channelID) {
 		return
 	}
 	// A bot can only join a channel of a team it belongs to.

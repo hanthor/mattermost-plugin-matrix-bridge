@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/store/kvstore"
@@ -135,6 +136,24 @@ func (b *MatrixToMattermostBridge) getOrCreateMattermostUser(matrixUserID string
 		return "", errors.Wrap(appErr, "failed to create Mattermost user")
 	}
 
+	// Creating the account takes a moment, in which the person may have linked
+	// their own: that one counts, and the stand-in is not needed.
+	owner, err := b.claimMatrixUser(matrixUserID, createdUser.Id)
+	if err != nil {
+		b.logger.LogWarn("Failed to store Matrix user mapping", "error", err, "matrix_user_id", matrixUserID, "mattermost_user_id", createdUser.Id)
+	}
+	if owner != createdUser.Id {
+		if appErr := b.API.UpdateUserActive(createdUser.Id, false); appErr != nil {
+			b.logger.LogWarn("Could not retire an account that is not needed", "error", appErr, "user_id", createdUser.Id)
+		}
+		if channelID != "" {
+			if err := b.addUserToChannelTeam(owner, channelID); err != nil {
+				b.logger.LogWarn("Failed to add linked user to team", "error", err, "user_id", owner, "channel_id", channelID)
+			}
+		}
+		return owner, nil
+	}
+
 	// Set avatar if we downloaded one
 	if len(avatarData) > 0 {
 		appErr = b.API.SetProfileImage(createdUser.Id, avatarData)
@@ -152,12 +171,6 @@ func (b *MatrixToMattermostBridge) getOrCreateMattermostUser(matrixUserID string
 		}
 	}
 
-	// Store both directions of the mapping
-	err = b.kvstore.Set(userMapKey, []byte(createdUser.Id))
-	if err != nil {
-		b.logger.LogWarn("Failed to store Matrix user mapping", "error", err, "matrix_user_id", matrixUserID, "mattermost_user_id", createdUser.Id)
-	}
-
 	// Store reverse mapping: mattermost_user_<mattermostUserID> -> matrixUserID
 	// This mapping is critical for user lookups - treat failure as a serious issue
 	mattermostUserKey := kvstore.BuildMattermostUserKey(createdUser.Id)
@@ -169,6 +182,22 @@ func (b *MatrixToMattermostBridge) getOrCreateMattermostUser(matrixUserID string
 
 	b.logger.LogDebug("Created Mattermost user for Matrix user", "matrix_user_id", matrixUserID, "mattermost_user_id", createdUser.Id, "username", mattermostUsername)
 	return createdUser.Id, nil
+}
+
+// matrixUserMu keeps linking an account and claiming the Matrix person for a
+// new stand-in from overwriting each other.
+var matrixUserMu sync.Mutex
+
+// claimMatrixUser maps a Matrix person to a new Mattermost account unless
+// another one got there first, and returns the account that counts.
+func (b *MatrixToMattermostBridge) claimMatrixUser(matrixUserID, userID string) (string, error) {
+	matrixUserMu.Lock()
+	defer matrixUserMu.Unlock()
+	key := kvstore.BuildMatrixUserKey(matrixUserID)
+	if current, err := b.kvstore.Get(key); err == nil && len(current) > 0 {
+		return string(current), nil
+	}
+	return userID, b.kvstore.Set(key, []byte(userID))
 }
 
 // addUserToChannelTeam adds a user to the team that owns the specified channel

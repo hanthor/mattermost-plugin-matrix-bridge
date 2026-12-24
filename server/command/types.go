@@ -229,6 +229,8 @@ type PluginAccessor interface {
 	// InviteMatrixUser invites a Matrix user to the channel's room.
 	InviteMatrixUser(channelID, matrixUserID string) (string, error)
 
+	// BridgeBotUserID is the bridge bot's Matrix ID, for people to write to.
+	BridgeBotUserID() string
 	// Doctor runs the setup checks (and the channel's checks) and returns the report.
 	Doctor(channelID string) string
 

@@ -3,6 +3,7 @@ package command
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
@@ -722,6 +723,15 @@ func (c *Handler) executeListMappingsCommand(args *model.CommandArgs) *model.Com
 		page++
 	}
 
+	// The names of private channels and conversations are for those in them.
+	if !c.isSystemAdmin(args.UserId) {
+		for channelID := range mappings {
+			if !c.pluginAPI.HasPermissionToChannel(args.UserId, channelID, model.PermissionReadChannel) {
+				delete(mappings, channelID)
+			}
+		}
+	}
+
 	if len(mappings) == 0 {
 		responseText.WriteString("No channel mappings found.\n\n")
 		responseText.WriteString(getStartedHelp)
@@ -741,8 +751,14 @@ func (c *Handler) executeListMappingsCommand(args *model.CommandArgs) *model.Com
 		}
 
 		// Show all mappings
-		responseText.WriteString(fmt.Sprintf("**All Mappings (%d total):**\n", len(mappings)))
-		for channelID, roomID := range mappings {
+		fmt.Fprintf(&responseText, "**All Mappings (%d total):**\n", len(mappings))
+		channelIDs := make([]string, 0, len(mappings))
+		for channelID := range mappings {
+			channelIDs = append(channelIDs, channelID)
+		}
+		sort.Strings(channelIDs)
+		for _, channelID := range channelIDs {
+			roomID := mappings[channelID]
 			// Get channel info
 			channel, appErr := c.client.Channel.Get(channelID)
 			channelName := channelID

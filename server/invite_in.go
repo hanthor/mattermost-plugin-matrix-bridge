@@ -30,6 +30,16 @@ func (p *Plugin) handleInviteOfBridgeAccount(event MatrixEvent, channelID string
 	if _, appErr := p.API.GetChannelMember(channelID, userID); appErr == nil {
 		return true // already in the channel
 	}
+	// Being invited to a private conversation needs the person's agreement.
+	if p.isDirectConversation(channelID) {
+		req := pendingDM{RoomID: event.RoomID, Account: *event.StateKey, Sender: event.Sender, Since: event.Timestamp}
+		if p.mayOpenDM(userID, req) {
+			if err := p.addToConversation(channelID, userID, req); err != nil {
+				p.logger.LogWarn("Could not add a person to a conversation from Matrix", "error", err, "user_id", userID, "channel_id", channelID)
+			}
+		}
+		return true
+	}
 	// A person must belong to the team to join one of its channels.
 	if channel.TeamId != "" {
 		if _, appErr := p.API.GetTeamMember(channel.TeamId, userID); appErr != nil {

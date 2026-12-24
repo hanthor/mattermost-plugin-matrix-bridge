@@ -55,7 +55,7 @@ func (p *Plugin) syncChannelState(channel *model.Channel) { p.syncChannelStateFr
 // something changed (a system post said so), so a channel without a recorded
 // state sends everything instead of only recording a baseline.
 func (p *Plugin) syncChannelStateFrom(channel *model.Channel, changed bool) {
-	if channel.IsGroupOrDirect() {
+	if channel.IsGroupOrDirect() || p.isDirectConversation(channel.Id) {
 		return
 	}
 	now := stateOf(channel)

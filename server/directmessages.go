@@ -15,7 +15,7 @@ import (
 const (
 	dmConsentKeyPrefix = "dm_consent_" // + Mattermost user ID -> "1"
 	dmBridgedKeyPrefix = "dm_bridged_" // + channel ID -> "1", set when the bridge made its room
-	dmHelp             = "`/matrix dm on` | `/matrix dm off` | `/matrix dm status`"
+	dmHelp             = "`/matrix dm on` | `/matrix dm off` | `/matrix dm status` | `/matrix dm @name:server.example`"
 	dmRoomMembersLimit = 100
 )
 
@@ -80,6 +80,9 @@ func (p *Plugin) shouldBridgeUnmappedPost(channelID string) bool {
 
 // DirectMessages implements command.PluginAccessor for /matrix dm.
 func (p *Plugin) DirectMessages(userID, action string) (string, error) {
+	if strings.HasPrefix(action, "@") {
+		return p.StartMatrixDM(userID, action)
+	}
 	enabled := p.getConfiguration().EnableDirectMessages
 	consented := p.dmConsent(userID)
 
@@ -96,7 +99,10 @@ func (p *Plugin) DirectMessages(userID, action string) (string, error) {
 			sb.WriteString("Your direct and group messages are **not bridged**. Run `/matrix dm on` to agree. A conversation is bridged only when everyone in it has agreed.")
 		}
 		if n := len(p.bridgedDirectChannels(userID)); n > 0 {
-			sb.WriteString(fmt.Sprintf("\n\n%d of your conversations currently have a Matrix room.", n))
+			sb.WriteString(fmt.Sprintf("\n\n%s a Matrix room.", countOf(n, "of your conversations has", "of your conversations have")))
+		}
+		if n := len(p.pendingDMs(userID)); n > 0 {
+			sb.WriteString(fmt.Sprintf("\n\n✉️ %s waiting for your answer: `/matrix dm on` accepts, `/matrix dm off` declines.", countOf(n, "person on Matrix is", "people on Matrix are")))
 		}
 		return sb.String(), nil
 
@@ -107,12 +113,17 @@ func (p *Plugin) DirectMessages(userID, action string) (string, error) {
 		if err := p.kvstore.Set(dmConsentKeyPrefix+userID, []byte("1")); err != nil {
 			return "", err
 		}
-		return dmConsentText(p.directRoomsEncrypted()), nil
+		text := dmConsentText(p.directRoomsEncrypted())
+		if n := p.answerPendingDMs(userID, true); n > 0 {
+			text += fmt.Sprintf("\n\n✉️ %s waiting for you from Matrix; look for the channels ending in \"(Matrix)\".", countOf(n, "conversation was", "conversations were"))
+		}
+		return text, nil
 
 	case "off":
 		if err := p.kvstore.Delete(dmConsentKeyPrefix + userID); err != nil {
 			return "", err
 		}
+		p.answerPendingDMs(userID, false)
 		n := p.unbridgeDirectChannels(userID)
 		msg := "✅ **Your direct messages are no longer bridged.**"
 		if n > 0 {
@@ -158,7 +169,15 @@ func (p *Plugin) unbridgeDirectChannels(userID string) int {
 	for _, channelID := range p.bridgedDirectChannels(userID) {
 		roomBytes, err := p.kvstore.Get(kvstore.BuildChannelMappingKey(channelID))
 		if err == nil && len(roomBytes) > 0 {
-			_ = p.kvstore.Delete(kvstore.BuildRoomMappingKey(string(roomBytes)))
+			roomID := string(roomBytes)
+			_ = p.kvstore.Delete(kvstore.BuildRoomMappingKey(roomID))
+			// A conversation with someone on Matrix ends visibly for them, so
+			// they do not keep writing to nobody.
+			if channel, appErr := p.API.GetChannel(channelID); appErr == nil && channel != nil && !channel.IsGroupOrDirect() && p.matrixClient != nil {
+				if account, ok := lookupBridgeAccount(p.kvstore, userID); ok {
+					p.leaveConversation(roomID, account, userID, "This person turned off direct messages from Matrix.")
+				}
+			}
 		}
 		_ = p.kvstore.Delete(kvstore.BuildChannelMappingKey(channelID))
 		_ = p.kvstore.Delete(dmBridgedKeyPrefix + channelID)
@@ -187,5 +206,13 @@ func dmConsentText(encrypted bool) string {
 	if encrypted {
 		who = "The room is end-to-end encrypted, so Matrix server administrators cannot read it; the bridge itself still handles the text of each message to copy it across."
 	}
-	return "✅ **Direct messages can be bridged.**\n\nFrom now on, in a direct or group conversation where everyone has run `/matrix dm on`, new messages are copied to a private Matrix room that only the people in the conversation can join. " + who + " Earlier messages are not copied. Turn it off any time with `/matrix dm off`."
+	return "✅ **Direct messages can be bridged.**\n\nFrom now on, in a direct or group conversation where everyone has run `/matrix dm on`, new messages are copied to a private Matrix room that only the people in the conversation can join. " + who + " People on Matrix can also start a conversation with you, and you can start one with `/matrix dm @name:server.example`. Earlier messages are not copied. Turn it off any time with `/matrix dm off`."
+}
+
+// countOf writes a number with the singular or plural phrase that follows it.
+func countOf(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }

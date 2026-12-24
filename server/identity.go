@@ -177,6 +177,8 @@ func (s *identityStore) Redeem(code, matrixUserID string) (*IdentityLink, error)
 
 // linkAccounts links the two accounts, replacing any earlier link of either.
 func (s *identityStore) linkAccounts(mattermostUserID, matrixUserID string) (*IdentityLink, error) {
+	matrixUserMu.Lock()
+	defer matrixUserMu.Unlock()
 	if old, ok := s.LinkForMatrixUser(matrixUserID); ok && old.MattermostUserID != mattermostUserID {
 		_ = s.Unlink(old.MattermostUserID)
 	}

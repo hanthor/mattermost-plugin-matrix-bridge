@@ -67,7 +67,7 @@ func (p *Plugin) botListRooms(userID string) string {
 			continue
 		}
 		for _, ch := range channels {
-			if ch.IsGroupOrDirect() {
+			if ch.IsGroupOrDirect() || p.isDirectConversation(ch.Id) {
 				continue
 			}
 			if room := p.roomIDForChannel(ch.Id); room != "" {
