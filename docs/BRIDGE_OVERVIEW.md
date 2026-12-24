@@ -271,16 +271,18 @@ remote_user_<matrixUserID> → mattermostUserID
 - [x] Message deletion sync (both directions)
 - [x] Threaded conversations (both directions)
 - [x] Membership sync: joins and leaves (both directions)
-- [x] Typing indicators (Matrix → Mattermost)
-- [x] Presence → Mattermost status (Matrix → Mattermost)
-- [x] Room name and topic → channel name and header (Matrix → Mattermost)
+- [x] Typing indicators, presence and read state (both directions; Mattermost → Matrix is opt-in)
+- [x] Channel name, topic, pins and archiving (both directions)
+- [x] Direct conversations between people on both sides (opt-in for each person)
+- [x] Polls started in Matrix, with votes from both sides
+- [x] End-to-end encrypted rooms (opt-in, see [ENCRYPTION.md](ENCRYPTION.md))
+- [x] Calls announced on both sides, with a link to join
 
-### 🚧 Planned / not supported
+### Not supported
 
-- [ ] Read receipts (Mattermost has no API to mark a channel read on behalf of another user)
-- [ ] Typing indicators Mattermost → Matrix (no plugin hook exposes typing)
-- [ ] End-to-end encryption (E2EE)
-- [ ] Voice/Video bridging
+- [ ] Relaying the sound and picture of a call
+
+The complete, test-enforced list is [CAPABILITIES.md](CAPABILITIES.md).
 
 ## Use Cases
 

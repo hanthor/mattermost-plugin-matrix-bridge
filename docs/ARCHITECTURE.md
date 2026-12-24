@@ -880,32 +880,28 @@ or Mattermost offers a safe proxy for external images that the plugin can call.
   and the appservice transaction handler.
 - **Membership**: `UserHasJoinedChannel`/`UserHasLeftChannel` move ghosts in and out of rooms;
   `m.room.member` events add and remove remote users in channels.
-- **Ephemeral events** (`m.typing`, `m.presence`) are accepted when the registration sets
-  `receive_ephemeral` and are republished as Mattermost typing events and status updates.
+- **Ephemeral events** (`m.typing`, `m.presence`, `m.receipt`) are accepted when the registration
+  sets `receive_ephemeral`: they become typing events, status updates and, for linked people, a
+  channel marked read (`read_state.go`; the plugin API cannot do that, so it uses a session of the
+  person that lives for one REST request).
+- **Typing, status and read receipts to Matrix** (`realtime.go`) through a small bot's websocket
+  connection and a poll, on one node of a cluster.
+- **Direct conversations** (`directmessages.go`, `matrix_dm.go`), opt-in for each person. One with
+  a Matrix person is a private channel, because Mattermost refuses direct channels with remote
+  users; the `dm_bridged_<channel>` key marks it, and features that dress up a room (name, topic,
+  roles, notices, the event bot) skip channels that have it.
+- **Polls** (`polls.go`): one key per poll holds the options and each person's vote; the post is
+  rewritten from it. A number reaction on the post is sent as a vote instead of a reaction.
+- **End-to-end encryption**: see [ENCRYPTION.md](ENCRYPTION.md).
 - **Room state**: `m.room.name` and `m.room.topic` update the channel display name and header.
 - **Appservice API**: `/transactions`, `/users` (lazy ghost provisioning), `/rooms` and `/ping`,
   on both the `/_matrix/app/v1` and legacy paths, with 401/403 semantics from the spec.
 
-#### 📋 Planned
-- Read receipts (no Mattermost plugin API to mark channels read for another user)
-- Typing indicators Mattermost → Matrix (no plugin hook exposes typing)
-- End-to-end encryption (E2EE) - requires significant work, see below
+#### Not planned
+- Relaying the sound and picture of calls: it would take a full WebRTC endpoint on each side.
+  People join each other's calls through links instead.
 
-#### ❌ Not Feasible
-- **E2EE Support** - Fundamentally incompatible with bridge architecture
-  - Would require Olm/Megolm crypto implementation
-  - Messages must be decrypted at bridge (defeats E2EE purpose)
-  - Stored unencrypted in Mattermost
-  - Security/compliance concerns
-  - **Recommendation**: Don't bridge E2EE rooms, use unencrypted rooms for bridging
-
-### Technical Improvements
-- Caching layer
-- Metrics/observability
-- Connection pooling
-- Batch operations
-- Event queuing
-- Retry mechanisms
+The complete, test-enforced list is [CAPABILITIES.md](CAPABILITIES.md).
 
 ---
 

@@ -92,9 +92,9 @@ recognised and not handled twice. Two nodes receiving the same transaction at
 the very same instant are not guarded against; a homeserver sends one
 transaction at a time to an appservice, so that does not happen in practice.
 
-## Typing, status and read receipts
+## Typing, status and read state
 
-Off by default; switch on **Send Typing, Presence and Read Receipts** in the
+Off by default; switch on **Sync Typing, Presence and Read State** in the
 plugin settings. Mattermost has no plugin hook for these, so:
 
 - **Typing** is read from the server's own event stream. Typing events only
@@ -109,8 +109,11 @@ plugin settings. Mattermost has no plugin hook for these, so:
   after its latest bridged message gets a read receipt on that message.
 - **In a cluster** one server holds a cluster lock and does all of this; if it
   stops, another takes over.
-- **Matrix → Mattermost read receipts** cannot be done: Mattermost has no plugin
-  API to mark a channel viewed for another person.
+- **Read state from Matrix** applies to people who linked their account. When
+  they have read a room up to its latest message, the bridge marks the channel
+  read for them. The plugin API cannot do that, so the bridge opens a session
+  for the person, calls Mattermost's own "mark read" endpoint and ends the
+  session; it would expire within a minute anyway. Their status does not change.
 
 ## Running on several nodes
 
