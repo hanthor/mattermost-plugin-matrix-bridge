@@ -7,6 +7,9 @@ type KVStore interface {
 	GetTemplateData(userID string) (string, error)
 	Get(key string) ([]byte, error)
 	Set(key string, value []byte) error
+	// SetIfAbsent stores a value unless the key has one already, in one step
+	// even with several servers. It reports whether it stored the value.
+	SetIfAbsent(key string, value []byte) (bool, error)
 	Delete(key string) error
 	ListKeys(page, perPage int) ([]string, error)
 	ListKeysWithPrefix(page, perPage int, prefix string) ([]string, error)

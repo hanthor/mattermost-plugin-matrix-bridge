@@ -282,6 +282,17 @@ func (m *MemoryKVStore) Set(key string, value []byte) error {
 	return nil
 }
 
+// SetIfAbsent stores a value unless the key has one already.
+func (m *MemoryKVStore) SetIfAbsent(key string, value []byte) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.data[key]) > 0 {
+		return false, nil
+	}
+	m.data[key] = append([]byte(nil), value...)
+	return true, nil
+}
+
 // Delete removes a key-value pair from the KV store.
 func (m *MemoryKVStore) Delete(key string) error {
 	m.mu.Lock()

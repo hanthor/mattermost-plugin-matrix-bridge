@@ -49,6 +49,15 @@ func (kv Client) Set(key string, value []byte) error {
 	return nil
 }
 
+// SetIfAbsent stores a value unless the key has one already.
+func (kv Client) SetIfAbsent(key string, value []byte) (bool, error) {
+	stored, err := kv.client.KV.Set(key, value, pluginapi.SetAtomic(nil))
+	if err != nil {
+		return false, errors.Wrap(err, "failed to set key in KV store")
+	}
+	return stored, nil
+}
+
 // Delete removes a key-value pair from the KV store.
 func (kv Client) Delete(key string) error {
 	appErr := kv.client.KV.Delete(key)

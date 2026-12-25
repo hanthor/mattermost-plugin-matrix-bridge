@@ -591,20 +591,25 @@ func (p *Plugin) ChannelHasBeenCreated(_ *plugin.Context, channel *model.Channel
 
 	p.logger.LogInfo("Created Matrix room for new channel", "room_id", roomID, "channel_name", channel.Name)
 
-	// An administrator may have mapped the channel while the room was being
-	// created (/matrix create or /matrix map); never overwrite that.
+	// Map the room to the channel, unless an administrator mapped the channel
+	// while the room was being created (/matrix create or /matrix map). Checking
+	// first and saving later could overwrite a mapping made in between.
 	mappingKey := kvstore.BuildChannelMappingKey(channel.Id)
-	if existing, err := p.kvstore.Get(mappingKey); err == nil && len(existing) > 0 && string(existing) != roomID {
-		p.logger.LogInfo("Channel was mapped while its room was being created; keeping the existing mapping", "channel_id", channel.Id, "existing_room", string(existing), "unused_room", roomID)
-		if err := p.matrixClient.LeaveRoomAsUser(roomID, p.BridgeBotUserID()); err != nil {
-			p.logger.LogDebug("Could not leave unused auto-created room", "room_id", roomID, "error", err)
-		}
-		return
-	}
-
-	// Automatically map the created room to this channel (both directions)
-	if err := p.kvstore.Set(mappingKey, []byte(roomID)); err != nil {
+	stored, err := p.kvstore.SetIfAbsent(mappingKey, []byte(roomID))
+	if err != nil {
 		p.logger.LogError("Failed to save channel mapping", "error", err, "channel_id", channel.Id, "room_id", roomID)
+	} else if !stored {
+		if existing, err := p.kvstore.Get(mappingKey); err == nil && string(existing) != roomID {
+			p.logger.LogInfo("Channel was mapped while its room was being created; keeping the existing mapping", "channel_id", channel.Id, "existing_room", string(existing), "unused_room", roomID)
+			unused, err := p.matrixClient.ResolveRoomAlias(roomID) // leaving takes a room ID
+			if err == nil && unused != string(existing) {
+				err = p.matrixClient.LeaveRoomAsUser(unused, p.BridgeBotUserID())
+			}
+			if err != nil {
+				p.logger.LogDebug("Could not leave unused auto-created room", "room_id", roomID, "error", err)
+			}
+			return
+		}
 	}
 
 	// Store reverse mapping: room_mapping_<roomID> -> channelID
