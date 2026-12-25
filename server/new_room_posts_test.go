@@ -2,6 +2,7 @@ package main
 
 import (
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/stretchr/testify/assert"
@@ -53,4 +54,29 @@ func TestPostsMadeWhileTheRoomIsCreatedAreNotLost(t *testing.T) {
 	sent := hs.puts("/send/m.room.message/")
 	require.Len(t, sent, 1)
 	assert.Equal(t, "hello, new channel", sent[0].Body["body"])
+}
+
+// A reaction made before the channel is bridged is history: it must not go out
+// as a new one when the channel is mapped a moment later.
+func TestReactionsInAnUnbridgedChannelAreNotQueued(t *testing.T) {
+	hs := newRecordingHomeserver(t)
+	p, _ := newCallsTestPlugin(t, hs, "")
+	var queued []string
+	p.reactionBatcher = NewBatcher(time.Hour, func(_ string, items []any) {
+		for _, item := range items {
+			queued = append(queued, item.(reactionBatchItem).reaction.EmojiName)
+		}
+	})
+	mapping := kvstore.BuildChannelMappingKey(callTestChannel)
+	require.NoError(t, p.kvstore.Delete(mapping))
+
+	p.queueReaction(&model.Reaction{PostId: "a", EmojiName: "before"}, callTestChannel)
+	p.newRoomPosts.begin(callTestChannel)
+	p.queueReaction(&model.Reaction{PostId: "b", EmojiName: "while-creating"}, callTestChannel)
+	p.newRoomPosts.end(callTestChannel)
+	require.NoError(t, p.kvstore.Set(mapping, []byte(callTestRoom)))
+	p.queueReaction(&model.Reaction{PostId: "c", EmojiName: "bridged"}, callTestChannel)
+
+	p.reactionBatcher.FlushAll()
+	assert.ElementsMatch(t, []string{"while-creating", "bridged"}, queued)
 }

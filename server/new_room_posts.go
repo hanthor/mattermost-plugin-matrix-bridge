@@ -39,6 +39,14 @@ func (n *newRoomPosts) hold(channelID, postID string) bool {
 	return ok
 }
 
+// active reports whether a room is being created for the channel.
+func (n *newRoomPosts) active(channelID string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, ok := n.held[channelID]
+	return ok
+}
+
 // end stops holding the posts of a channel and returns the held ones.
 func (n *newRoomPosts) end(channelID string) []string {
 	n.mu.Lock()
