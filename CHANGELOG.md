@@ -4,8 +4,8 @@ What changes for people who run or use the bridge. Versions follow
 [semantic versioning](https://semver.org/); before 1.0 a minor version may
 change settings or behaviour, and says so here.
 
-A release's notes are this file's section for its version, so write the section
-before tagging (see [docs/RELEASING.md](docs/RELEASING.md)).
+Adding a version here makes its release: see [docs/RELEASING.md](docs/RELEASING.md).
+Collect changes under `## [Unreleased]` until then.
 
 ## [0.1.0]
 

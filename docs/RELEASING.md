@@ -1,42 +1,24 @@
 # Making a release
 
-Pushing a tag such as `v0.1.0` builds the release and leaves it as a **draft** on
-the [releases page](https://github.com/hanthor/mattermost-plugin-matrix-bridge/releases).
-Nothing is public until somebody publishes the draft.
+GitHub builds releases by itself. There is nothing to run.
 
-1. **Write the changelog.** Add a `## [x.y.z]` section to
-   [CHANGELOG.md](../CHANGELOG.md); it becomes the release notes. Merge it.
-2. **Check that `master` is green**, the end-to-end suite included. The release
-   workflow only builds, it does not test.
-3. **Tag the commit:**
+1. **Add the version to [CHANGELOG.md](../CHANGELOG.md)**, as a `## [x.y.z]` section
+   above the older ones, and merge it into `master`. The section becomes the release
+   notes. A version such as `0.2.0-rc1` becomes a pre-release.
+2. **Wait for the tests on `master`.** When they pass, a draft appears on the
+   [releases page](https://github.com/hanthor/mattermost-plugin-matrix-bridge/releases)
+   with the files attached. If more is merged before you publish, the draft is
+   replaced by a build of the newer commit; edits to the draft are lost then, so
+   change the notes in the changelog.
+3. **Publish the draft** with the button on that page. That creates the tag.
 
-   ```bash
-   git checkout master
-   ```
+If no draft appears, look at the
+[release workflow](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/release.yml):
+it says when a version is released already or which tests did not pass. Its **Run
+workflow** button tries again.
 
-   ```bash
-   git pull
-   ```
-
-   ```bash
-   git tag -a v0.1.0 -m "v0.1.0"
-   ```
-
-   ```bash
-   git push origin v0.1.0
-   ```
-
-4. **Read the draft and publish it.** Install the Linux file on a test server
-   first if you can.
-
-A tag with a suffix, such as `v0.2.0-rc1`, makes a pre-release from the section of
-the version it leads up to.
-
-## Trying it without a tag
-
-`build/release.sh v0.1.0` makes the same files in `dist/release`. Pull requests
-that touch the build do that too, as does running the **release** workflow by hand;
-the files are attached to the workflow run.
+Pull requests that touch the build make the same files without a draft; they are
+attached to the workflow run. `build/release.sh v0.1.0` makes them on your machine.
 
 ## What is in a release
 
@@ -47,6 +29,6 @@ the files are attached to the workflow run.
 | `…-x.y.z.tar.gz` | Every platform the plugin builds for, macOS and Windows included |
 | `SHA256SUMS` | Checking a download |
 
-The version comes from the tag; do not set one in `plugin.json`. The bundles are
+The version comes from the changelog; do not set one in `plugin.json`. The bundles are
 not signed, so installing them needs an upload by an administrator, not the
 Marketplace.
