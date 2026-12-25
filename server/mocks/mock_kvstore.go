@@ -126,3 +126,18 @@ func (mr *MockKVStoreMockRecorder) Set(key, value any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Set", reflect.TypeOf((*MockKVStore)(nil).Set), key, value)
 }
+
+// SetIfAbsent mocks base method.
+func (m *MockKVStore) SetIfAbsent(key string, value []byte) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetIfAbsent", key, value)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SetIfAbsent indicates an expected call of SetIfAbsent.
+func (mr *MockKVStoreMockRecorder) SetIfAbsent(key, value any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetIfAbsent", reflect.TypeOf((*MockKVStore)(nil).SetIfAbsent), key, value)
+}

@@ -122,7 +122,7 @@ func TestSpaceHierarchy(t *testing.T) {
 		mockKV := &MockKVStore{}
 
 		// 1. ChannelHasBeenCreated calls Set(channel->room) with ALIAS as roomID
-		mockKV.On("Set", kvstore.BuildChannelMappingKey(testChannelID), []byte(expectedAlias)).Return(nil).Once()
+		mockKV.On("SetIfAbsent", kvstore.BuildChannelMappingKey(testChannelID), []byte(expectedAlias)).Return(true, nil).Once()
 		// 2. ChannelHasBeenCreated calls Set(room->channel) with ALIAS as roomID
 		mockKV.On("Set", kvstore.BuildRoomMappingKey(expectedAlias), []byte(testChannelID)).Return(nil).Once()
 

@@ -76,8 +76,9 @@ func TestRoomMirroring(t *testing.T) {
 				// The plugin calls Set twice: channel->room and room->channel
 				// We match arguments loosely or exactly?
 				// Loose matching for now to verify Set is called.
-				mockKV.On("Set", mock.Anything, mock.Anything).Return(nil).Twice()
-				// The hook re-checks that nobody mapped the channel meanwhile.
+				// The first only if nobody mapped the channel meanwhile.
+				mockKV.On("SetIfAbsent", mock.Anything, mock.Anything).Return(true, nil).Once()
+				mockKV.On("Set", mock.Anything, mock.Anything).Return(nil).Once()
 				mockKV.On("Get", mock.Anything).Return([]byte(nil), nil).Maybe()
 			}
 

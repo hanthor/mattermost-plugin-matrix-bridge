@@ -33,6 +33,11 @@ func (m *MockKVStore) Set(key string, value []byte) error {
 	return args.Error(0)
 }
 
+func (m *MockKVStore) SetIfAbsent(key string, value []byte) (bool, error) {
+	args := m.Called(key, value)
+	return args.Bool(0), args.Error(1)
+}
+
 func (m *MockKVStore) GetTemplateData(userID string) (string, error) {
 	args := m.Called(userID)
 	return args.String(0), args.Error(1)
