@@ -5,19 +5,17 @@ GitHub builds releases by itself. There is nothing to run.
 1. **Add the version to [CHANGELOG.md](../CHANGELOG.md)**, as a `## [x.y.z]` section
    above the older ones, and merge it into `master`. The section becomes the release
    notes. A version such as `0.2.0-rc1` becomes a pre-release.
-2. **Wait for the tests on `master`.** When they pass, a draft appears on the
+2. **That is all.** When the tests on `master` pass, the release appears on the
    [releases page](https://github.com/hanthor/mattermost-plugin-matrix-bridge/releases)
-   with the files attached. If more is merged before you publish, the draft is
-   replaced by a build of the newer commit; edits to the draft are lost then, so
-   change the notes in the changelog.
-3. **Publish the draft** with the button on that page. That creates the tag.
+   with its files, notes and tag. There is no further step to approve it, so review
+   the changelog in the pull request.
 
-If no draft appears, look at the
+If no release appears, look at the
 [release workflow](https://github.com/hanthor/mattermost-plugin-matrix-bridge/actions/workflows/release.yml):
 it says when a version is released already or which tests did not pass. Its **Run
 workflow** button tries again.
 
-Pull requests that touch the build make the same files without a draft; they are
+Pull requests that touch the build make the same files without releasing them; they are
 attached to the workflow run. `build/release.sh v0.1.0` makes them on your machine.
 
 ## What is in a release
