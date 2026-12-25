@@ -20,10 +20,13 @@ func TestNewRoomPostsHoldsOnlyWhileARoomIsBeingCreated(t *testing.T) {
 	assert.True(t, held.hold("ch", "one"))
 	assert.True(t, held.hold("ch", "two"))
 	assert.False(t, held.hold("other", "x"), "only that channel waits")
-	assert.Equal(t, []string{"one", "two"}, held.end("ch"), "in the order they were posted")
+	posts, joined := held.end("ch")
+	assert.Equal(t, []string{"one", "two"}, posts, "in the order they were posted")
+	assert.Empty(t, joined)
 
 	assert.False(t, held.hold("ch", "late"))
-	assert.Empty(t, held.end("ch"))
+	posts, _ = held.end("ch")
+	assert.Empty(t, posts)
 }
 
 // A message posted while a new channel's room is still being created reaches
@@ -79,4 +82,27 @@ func TestReactionsInAnUnbridgedChannelAreNotQueued(t *testing.T) {
 
 	p.reactionBatcher.FlushAll()
 	assert.ElementsMatch(t, []string{"while-creating", "bridged"}, queued)
+}
+
+// Someone who joins a channel while its room is being created gets into the
+// room too, also when they never write anything.
+func TestPeopleWhoJoinWhileTheRoomIsCreatedAreLetIn(t *testing.T) {
+	hs := newFakeSynapse(t)
+	ada := &model.User{Id: "mm-ada", Username: "ada"}
+	bob := &model.User{Id: "mm-bob", Username: "bob"}
+	p, api := newMirrorTestBridge(t, hs, ada, bob)
+	const channel = "new-channel"
+	api.On("GetChannelMember", channel, ada.Id).Return(&model.ChannelMember{ChannelId: channel, UserId: ada.Id}, nil)
+	api.On("GetChannelMember", channel, bob.Id).Return(nil, model.NewAppError("", "gone", nil, "", 404))
+
+	p.newRoomPosts.begin(channel)
+	p.UserHasJoinedChannel(nil, &model.ChannelMember{ChannelId: channel, UserId: ada.Id}, nil)
+	p.UserHasJoinedChannel(nil, &model.ChannelMember{ChannelId: channel, UserId: bob.Id}, nil)
+	assert.Empty(t, hs.joins, "there is no room yet")
+
+	require.NoError(t, p.kvstore.Set(kvstore.BuildChannelMappingKey(channel), []byte("!new:example.com")))
+	p.releaseNewRoomPosts(channel)
+
+	require.Len(t, hs.joins, 1, "Bob left again before the room was there")
+	assert.Contains(t, hs.joins[0], "@ada:example.com in ")
 }

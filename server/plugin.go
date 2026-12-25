@@ -420,6 +420,13 @@ func (p *Plugin) UserHasJoinedChannel(_ *plugin.Context, channelMember *model.Ch
 	// First check if this channel is bridged to Matrix
 	matrixRoomID, err := p.mattermostToMatrixBridge.GetMatrixRoomID(channelMember.ChannelId)
 	if err != nil || matrixRoomID == "" {
+		if p.newRoomPosts.holdJoin(channelMember.ChannelId, channelMember.UserId) {
+			return // they are let in once the room is there
+		}
+		// The room may have been finished between the two checks above.
+		matrixRoomID, err = p.mattermostToMatrixBridge.GetMatrixRoomID(channelMember.ChannelId)
+	}
+	if err != nil || matrixRoomID == "" {
 		// Channel is not bridged to Matrix, nothing to do
 		p.logger.LogDebug("Channel not bridged to Matrix, skipping user join sync", "channel_id", channelMember.ChannelId)
 		return

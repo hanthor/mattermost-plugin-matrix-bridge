@@ -7,6 +7,18 @@ change settings or behaviour, and says so here.
 Adding a version here publishes its release: see [docs/RELEASING.md](docs/RELEASING.md).
 Collect changes under `## [Unreleased]` until then.
 
+## [0.1.1]
+
+- Fixed: on a homeserver that uses Matrix Authentication Service, the bridge could
+  not make its bot or, without mirror mode, the Matrix accounts of Mattermost
+  users.
+- Fixed: someone who joined a new channel while its Matrix room was still being
+  created did not get into the room until they wrote something.
+- Fixed: `/matrix call` right after everybody left a call in Matrix pointed to the
+  old call and announced nothing. It now starts a new one.
+- One company login for Mattermost and Matrix is now tested from start to finish.
+  Mattermost 12.1 offers it without a license; the guide said otherwise.
+
 ## [0.1.0]
 
 The first release.

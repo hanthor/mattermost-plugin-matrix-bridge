@@ -54,10 +54,12 @@ func (c *Client) CreateGhostUser(mattermostUserID, displayName string, avatarDat
 	ghostUsername := fmt.Sprintf("_mattermost_%s", mattermostUserID)
 	ghostUserID := fmt.Sprintf("@%s:%s", ghostUsername, serverDomain)
 
-	// Registration data
+	// Registration data. The bridge acts for the account with its own token, so it
+	// asks for no session; a homeserver with MAS refuses to make one.
 	regData := map[string]any{
-		"type":     "m.login.application_service",
-		"username": ghostUsername,
+		"type":          "m.login.application_service",
+		"username":      ghostUsername,
+		"inhibit_login": true,
 	}
 
 	jsonData, err := json.Marshal(regData)
@@ -383,9 +385,11 @@ func (c *Client) RegisterUserWithASToken(username, password string) (*RegisterRe
 	}
 
 	// Register user with AS token authentication
+	// (without a session: nobody uses it, and a homeserver with MAS refuses).
 	userData := map[string]any{
-		"type":     "m.login.application_service",
-		"username": username,
+		"type":          "m.login.application_service",
+		"username":      username,
+		"inhibit_login": true,
 	}
 
 	if password != "" {

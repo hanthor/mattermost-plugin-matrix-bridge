@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -354,6 +355,53 @@ func TestStartCallJoinableFromBothSides(t *testing.T) {
 	assert.Equal(t, personalURL, again)
 	assert.Len(t, posts, 1)
 	assert.Len(t, hs.puts("/send/m.room.message/"), 1)
+}
+
+func TestStartCallRightAfterTheLastPersonLeft(t *testing.T) {
+	hs := newRecordingHomeserver(t)
+	p, api := newCallsTestPlugin(t, hs, callsModeElementCall)
+	p.configuration.ElementCallURL = "https://call.example.com"
+	seedGhost(t, p, api, &model.User{Id: "mm-ada", Username: "ada"})
+	require.NoError(t, p.kvstore.Set(kvstore.BuildMatrixUserKey("@alice:example.com"), []byte("mm-alice")))
+	api.On("GetUser", "mm-alice").Return(&model.User{Id: "mm-alice", Username: "alice"}, nil).Maybe()
+	api.On("GetTeamMember", mock.Anything, mock.Anything).Return(&model.TeamMember{}, nil).Maybe()
+	var cards []*model.Post
+	api.On("CreatePost", mock.Anything).Return(func(post *model.Post) *model.Post {
+		post = post.Clone()
+		post.Id = fmt.Sprintf("card%d", len(cards)+1)
+		cards = append(cards, post)
+		return post
+	}, nil)
+	api.On("GetPost", "card1").Return(&model.Post{Id: "card1"}, nil).Maybe()
+	api.On("GetPost", "card2").Return(&model.Post{Id: "card2"}, nil).Maybe()
+	ended := map[string]bool{}
+	api.On("UpdatePost", mock.Anything).Run(func(args mock.Arguments) {
+		post := args.Get(0).(*model.Post)
+		ended[post.Id] = strings.Contains(post.Message, "Call ended")
+	}).Return(&model.Post{}, nil).Maybe()
+
+	content := map[string]any{"application": "m.call"}
+	hs.state = map[string]string{"m.room.join_rules": `{"join_rule":"public"}`, callMemberEventRTC: `{"application":"m.call"}`}
+	now := time.Now().UnixMilli()
+	require.NoError(t, p.handleMatrixCallEvent(memberEvent(callMemberEventRTC, "@alice:example.com", "_@alice:example.com_D1", content, now), callTestChannel))
+	require.Len(t, cards, 1)
+
+	_, _, err := p.StartCall("mm-ada", callTestChannel, "Weekly sync")
+	require.NoError(t, err)
+	require.Len(t, cards, 1, "Alice is still in the call: it is the one to join")
+
+	// Alice left, but the bridge has not handled that yet.
+	hs.mu.Lock()
+	hs.state[callMemberEventRTC] = `{}`
+	hs.mu.Unlock()
+	_, _, err = p.StartCall("mm-ada", callTestChannel, "Weekly sync")
+	require.NoError(t, err)
+	require.Len(t, cards, 2, "a new call")
+	assert.True(t, ended["card1"])
+	assert.Len(t, hs.puts("/send/m.room.message/"), 1, "the new call is announced")
+
+	require.NoError(t, p.handleMatrixCallEvent(memberEvent(callMemberEventRTC, "@alice:example.com", "_@alice:example.com_D1", map[string]any{}, now+1), callTestChannel))
+	assert.False(t, ended["card2"], "the end of the old call does not end the new one")
 }
 
 func TestStartCallExplainsWhatIsMissing(t *testing.T) {

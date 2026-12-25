@@ -225,9 +225,16 @@ func TestBusyChannel(t *testing.T) {
 		if err != nil {
 			return nil
 		}
+		// A post that arrives between the two reads pushes one from the first page
+		// to the second. That is the same post, not a doubled message.
+		seen := map[string]bool{}
 		var out []string
 		for _, list := range []*model.PostList{posts, more} {
 			for _, id := range list.Order {
+				if seen[id] {
+					continue
+				}
+				seen[id] = true
 				out = append([]string{list.Posts[id].Message}, out...)
 			}
 		}
