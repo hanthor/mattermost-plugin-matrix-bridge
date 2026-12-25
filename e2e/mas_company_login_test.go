@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/stretchr/testify/assert"
@@ -96,10 +97,19 @@ func TestCompanyLoginForBothSides(t *testing.T) {
 			CurrentService: "email", NewService: "openid", Email: "bob@example.com", Password: dexUserPass,
 		})
 		require.NoError(t, err)
+		// While Bob is at the company's sign-in page something in Mattermost reads
+		// his account, which puts it in the cache. Mattermost goes on serving that
+		// copy after the move (seen in 12.1); the bridge must not fall for it.
+		time.Sleep(time.Second)
+		_, _, err = stack.MMAdmin.GetUser(ctx, bob.Id, "")
+		require.NoError(t, err)
+
 		signInAt(t, stack, browser, link, "bob@example.com")
 		bobMM, moved := signInToMattermost(t, stack, "bob@example.com")
 		require.Equal(t, bob.Id, moved.Id, "still the same Mattermost account")
-		require.Equal(t, "openid", moved.AuthService)
+		stored, _, err := stack.MMAdmin.GetUserByEmail(ctx, "bob@example.com", "") // not from the cache
+		require.NoError(t, err)
+		require.Equal(t, "openid", stored.AuthService)
 
 		_, _, err = bobMM.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: "Bob after the move"})
 		require.NoError(t, err)
