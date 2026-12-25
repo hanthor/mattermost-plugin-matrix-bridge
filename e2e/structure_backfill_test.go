@@ -21,8 +21,19 @@ func TestBackfillStructure(t *testing.T) {
 	h := NewHarness(t)
 
 	alice := h.NewMatrixUser("alice")
+	warmUp := h.CreateChannel("warm-up", "Warm up")
+	warmUpRoom := h.CreateMappedRoom(alice, warmUp.Id, "Warm up")
+
+	// The room gets its name before the channel is mapped to it. Homeservers
+	// deliver events in order, so once a later message has arrived the name has
+	// too; seen after the mapping it would rename the channel.
+	roomID := alice.MustCreateRoom(t, map[string]any{"preset": "public_chat", "name": "Something else"})
+	SendMatrixText(t, alice, warmUpRoom, "are you there?")
+	WaitForPostWithMessage(t, h.Admin, warmUp.Id, "are you there?")
 	channel := h.CreateChannel("structure", "Structure")
-	roomID := h.CreateMappedRoom(alice, channel.Id, "Something else")
+	h.WaitForChannelRoom(channel)
+	h.MapChannelToRoom(channel.Id, roomID)
+	h.WaitForBridgeBot(alice, roomID)
 	h.GrantBridgePower(alice, roomID, 50)
 
 	state := func(eventType, key string) gjson.Result {

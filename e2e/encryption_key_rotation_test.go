@@ -52,6 +52,9 @@ func TestRoomKeyChangesWhenAMemberLeaves(t *testing.T) {
 	room := h.CreateMappedRoomWith(alice, channel.Id, map[string]any{"name": "Rotate", "initial_state": encryption})
 	roomID := id.RoomID(room)
 	bob.MustJoinRoom(t, room, []spec.ServerName{spec.ServerName(HSName)})
+	// A join changes the key too, so wait until the homeserver has told the bridge
+	// about bob; some send it only after the first message otherwise.
+	WaitForBridgedUserInChannel(t, h, channel.Id, "bob")
 	ec := newEncryptedClient(t, alice)
 
 	_, _, err = carolClient.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: "while bob is here"})
