@@ -22,6 +22,7 @@ type PostTrackerInterface interface {
 
 // MattermostToMatrixBridge handles syncing FROM Mattermost TO Matrix
 type MattermostToMatrixBridge struct {
+	sent sentEvents
 	*BridgeUtils
 	fileTracker FileTracker
 	postTracker PostTrackerInterface
@@ -101,17 +102,14 @@ func (b *MattermostToMatrixBridge) syncPostToMatrixWithResolvedRoom(post *model.
 	serverDomain := extractServerDomain(b.logger, config.MatrixServerURL)
 	propertyKey := "matrix_event_id_" + serverDomain
 
-	var existingEventID string
-	if post.Props != nil {
-		if eventID, ok := post.Props[propertyKey].(string); ok {
-			existingEventID = eventID
-		}
-	}
+	existingEventID := b.sentEventID(post, propertyKey)
 
 	if existingEventID != "" {
+		b.repairRacedEdit(post, propertyKey)
+
 		// Check if this is a redundant edit from adding the Matrix event ID property
 		if storedUpdateAt, exists := b.postTracker.Get(post.Id); exists {
-			if post.UpdateAt == storedUpdateAt {
+			if post.UpdateAt == storedUpdateAt && post.GetProp(propertyKey) != nil {
 				// This post's UpdateAt matches the timestamp we stored when adding Matrix event ID
 				// This is the redundant edit from adding the Matrix event ID property
 				b.postTracker.Delete(post.Id)
@@ -119,8 +117,11 @@ func (b *MattermostToMatrixBridge) syncPostToMatrixWithResolvedRoom(post *model.
 				return nil
 			}
 			// This is a genuine edit that happened after we added the Matrix event ID
-			// Remove the tracking entry since we're processing a real edit now
-			b.postTracker.Delete(post.Id)
+			// Remove the tracking entry since we're processing a real edit now. An
+			// edit made before that is still followed by the redundant one.
+			if post.UpdateAt > storedUpdateAt {
+				b.postTracker.Delete(post.Id)
+			}
 			b.logger.LogDebug("Processing genuine edit after post creation", "post_id", post.Id, "matrix_event_id", existingEventID, "stored_update_at", storedUpdateAt, "current_update_at", post.UpdateAt)
 		}
 
@@ -311,12 +312,7 @@ func (b *MattermostToMatrixBridge) createPostInMatrix(post *model.Post, matrixRo
 	// Store the Matrix event ID as a post property for reaction mapping.
 	// System messages cannot be updated through the API, so skip them.
 	if sendResponse != nil && sendResponse.EventID != "" && !post.IsSystemMessage() {
-		if post.Props == nil {
-			post.Props = make(map[string]any)
-		}
-		post.Props[propertyKey] = sendResponse.EventID
-
-		updatedPost, appErr := b.API.UpdatePost(post)
+		updatedPost, appErr := b.recordSentEvent(post, propertyKey, sendResponse.EventID)
 		if appErr != nil {
 			b.logger.LogWarn("Failed to update post with Matrix event ID", "error", appErr, "post_id", post.Id, "event_id", sendResponse.EventID)
 			// Continue anyway, the message was sent successfully
@@ -476,13 +472,7 @@ func (b *MattermostToMatrixBridge) deletePostFromMatrix(post *model.Post, channe
 	serverDomain := extractServerDomain(b.logger, config.MatrixServerURL)
 	propertyKey := "matrix_event_id_" + serverDomain
 
-	var matrixEventID string
-	if post.Props != nil {
-		if eventID, ok := post.Props[propertyKey].(string); ok {
-			matrixEventID = eventID
-		}
-	}
-
+	matrixEventID := b.sentEventID(post, propertyKey)
 	if matrixEventID == "" {
 		b.logger.LogWarn("No Matrix event ID found for post deletion", "post_id", post.Id, "property_key", propertyKey)
 		return nil // Can't delete a message that wasn't synced to Matrix

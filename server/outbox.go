@@ -53,13 +53,14 @@ type outboxState struct {
 	mu       sync.Mutex
 	stop     chan struct{}
 	done     chan struct{}
+	order    outboxOrder
 }
 
-func (p *Plugin) nextOutboxKey(subject string) string {
+func (p *Plugin) nextOutboxKey(at int64, subject string) string {
 	p.outbox.mu.Lock()
 	defer p.outbox.mu.Unlock()
 	p.outbox.seq++
-	return inboxKey(outboxKeyPrefix, fmt.Sprintf("%020d_%06d_%s", time.Now().UnixNano(), p.outbox.seq%1_000_000, subject))
+	return inboxKey(outboxKeyPrefix, fmt.Sprintf("%020d_%06d_%s", at*int64(time.Millisecond), p.outbox.seq%1_000_000, subject))
 }
 
 // sendOutbound sends a change to Matrix reliably. Without a running queue (unit
@@ -76,16 +77,20 @@ func (p *Plugin) sendOutbound(op string, post *model.Post, reaction *model.React
 	if post != nil {
 		subject = post.Id
 	}
-	job := outboxJob{key: p.nextOutboxKey(subject), entry: entry}
+	at := madeAt(entry, time.Now().UnixMilli())
+	job := outboxJob{key: p.nextOutboxKey(at, subject), entry: entry}
 	if data, err := json.Marshal(entry); err == nil && len(data) <= inboxMaxBytes && p.kvstore != nil {
 		if err := p.kvstore.Set(job.key, data); err != nil {
 			p.logger.LogWarn("Could not journal an outgoing change", "error", err, "op", op)
 		}
 	}
-	if err := p.queueOutbound(job); err != nil {
-		// The entry is journaled; the background pass sends it shortly.
-		p.logger.LogWarn("Event queue full; the change stays in the outbox and is sent shortly", "op", op, "channel_id", channelID)
-	}
+	p.outbox.inflight.Store(job.key, struct{}{})
+	p.outbox.order.hold(job, func(due outboxJob) {
+		if err := p.queueOutbound(due); err != nil {
+			// The entry is journaled; the background pass sends it shortly.
+			p.logger.LogWarn("Event queue full; the change stays in the outbox and is sent shortly", "op", due.entry.Op, "channel_id", due.entry.ChannelID)
+		}
+	})
 }
 
 func (p *Plugin) queueOutbound(job outboxJob) error {

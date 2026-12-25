@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -62,16 +64,11 @@ func (m *MattermostServer) ExecSQL(t *testing.T, statement string) {
 // plugin stored in the key-value table.
 func (m *MattermostServer) QuerySQL(t *testing.T, query string) string {
 	t.Helper()
-	code, out, err := m.pg.Exec(context.Background(), []string{"psql", "-U", "mmuser", "-d", "mattermost", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", query})
+	code, out, err := m.pg.Exec(context.Background(), []string{"psql", "-U", "mmuser", "-d", "mattermost", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", query}, tcexec.Multiplexed())
 	require.NoError(t, err, "run SQL")
 	data, _ := io.ReadAll(out)
 	require.Zero(t, code, "SQL failed: %s", data)
-	// The stream carries a small header before the text.
-	text := string(data)
-	if i := strings.LastIndex(strings.TrimSpace(text), "\n"); i >= 0 {
-		text = text[i+1:]
-	}
-	return strings.TrimSpace(strings.Trim(text, "\x00\x01\x02\x03\x04\x05\x06\x07\x08"))
+	return strings.TrimSpace(string(data))
 }
 
 // BridgeConfig is the plugin configuration applied after installation.
@@ -337,4 +334,17 @@ func dumpContainerLogs(t *testing.T, c testcontainers.Container, name string) {
 		pluginLines = pluginLines[len(pluginLines)-400:]
 	}
 	t.Logf("=== %s plugin logs (last %d lines) ===\n%s", name, len(pluginLines), strings.Join(pluginLines, "\n"))
+}
+
+// Reactions reads a post's reactions from the database. Do not poll
+// GetReactions for a reaction that is about to arrive: Mattermost caches the
+// list, and a read at the moment of the save can leave "none" in the cache
+// although the reaction is stored (seen on 12.1.0 without the bridge, in about
+// one of a hundred tries).
+func (m *MattermostServer) Reactions(t *testing.T, postID string) ([]*model.Reaction, error) {
+	t.Helper()
+	raw := m.QuerySQL(t, "SELECT coalesce(json_agg(json_build_object('user_id', userid, 'emoji_name', emojiname)), '[]')::jsonb FROM reactions WHERE coalesce(deleteat, 0) = 0 AND postid = '"+postID+"'")
+	var reactions []*model.Reaction
+	err := json.Unmarshal([]byte(raw), &reactions)
+	return reactions, err
 }

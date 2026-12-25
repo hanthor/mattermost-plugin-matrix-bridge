@@ -12,6 +12,10 @@
 # E2E_SKIP    tests to skip (go test -skip)
 # E2E_LOG     where to write the log (default: only the terminal)
 set -euo pipefail
+# DIR is given relative to where the script was called from.
+if [[ ${1:-} == check && $# -ge 3 ]]; then
+  set -- "$1" "$2" "$(cd "$3" && pwd)"
+fi
 cd "$(dirname "$0")"
 
 # Drive a browser, and have their own jobs.

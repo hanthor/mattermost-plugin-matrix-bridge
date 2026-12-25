@@ -142,7 +142,7 @@ func TestEncryptedRoomsAreBridged(t *testing.T) {
 			"m.relates_to": map[string]any{"rel_type": "m.annotation", "event_id": string(original), "key": "👍"},
 		})
 		WaitFor(t, bridgeTimeout, "the reaction", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, post.Id)
+			reactions, err := h.Mattermost.Reactions(t, post.Id)
 			return err == nil && len(reactions) == 1
 		})
 

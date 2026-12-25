@@ -110,13 +110,13 @@ func TestMatrixToMattermost(t *testing.T) {
 			},
 		})
 		WaitFor(t, bridgeTimeout, "reaction to appear on post", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, rootPost.Id)
+			reactions, err := h.Mattermost.Reactions(t, rootPost.Id)
 			return err == nil && len(reactions) == 1 && reactions[0].UserId == aliceMM.Id
 		})
 
 		alice.MustSendRedaction(t, roomID, map[string]interface{}{"reason": "changed my mind"}, reactionEventID)
 		WaitFor(t, bridgeTimeout, "reaction to be removed", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, rootPost.Id)
+			reactions, err := h.Mattermost.Reactions(t, rootPost.Id)
 			return err == nil && len(reactions) == 0
 		})
 		capabilities.Verify(t, "reactions.add_remove.in", true) // added then removed, both waited for above

@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,32 @@ func TestChannelLifecycle(t *testing.T) {
 		WaitForMatrixEvent(t, alice, roomID, func(ev gjson.Result) bool {
 			return ev.Get("type").Str == "m.room.redaction" && ev.Get("redacts").Str == replyEvent
 		})
+	})
+
+	t.Run("an edit or deletion right after posting is kept", func(t *testing.T) {
+		for i := 0; i < 10; i++ {
+			first, final := fmt.Sprintf("quick %d frist", i), fmt.Sprintf("quick %d first", i)
+			post, _, err := h.Admin.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: first})
+			require.NoError(t, err)
+			time.Sleep(time.Duration(i) * 30 * time.Millisecond) // before, during and after the send
+			_, _, err = h.Admin.PatchPost(ctx, post.Id, &model.PostPatch{Message: &final})
+			require.NoError(t, err)
+			event := WaitForMatrixMessage(t, alice, roomID, first).Get("event_id").Str
+			WaitForMatrixEvent(t, alice, roomID, func(ev gjson.Result) bool {
+				return ev.Get("content.m\\.relates_to.event_id").Str == event && ev.Get("content.m\\.new_content.body").Str == final
+			})
+			WaitFor(t, bridgeTimeout, "the edit to stand, with the Matrix event ID on the post", func() bool {
+				now, _, err := h.Admin.GetPost(ctx, post.Id, "")
+				return err == nil && now.Message == final && now.GetProp("matrix_event_id_hs1") == event
+			})
+			if i%3 == 0 {
+				_, err = h.Admin.DeletePost(ctx, post.Id)
+				require.NoError(t, err)
+				WaitForMatrixEvent(t, alice, roomID, func(ev gjson.Result) bool {
+					return ev.Get("type").Str == "m.room.redaction" && ev.Get("redacts").Str == event
+				})
+			}
+		}
 	})
 
 	t.Run("a bot account posts as itself", func(t *testing.T) {

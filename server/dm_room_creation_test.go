@@ -79,6 +79,7 @@ func (suite *DMRoomCreationTestSuite) TestDMRoomCreationWithCorrectName() {
 	api.On("GetProfileImage", matrixUserID).Return([]byte("fake-image-data"), nil)
 
 	// Post update mock - return the updated post with current timestamp
+	allowAnyGetPost(api)
 	api.On("UpdatePost", mock.AnythingOfType("*model.Post")).Return(func(post *model.Post) *model.Post {
 		// Simulate what Mattermost does - update the UpdateAt timestamp
 		updatedPost := post.Clone() // Copy the post
@@ -220,6 +221,7 @@ func (suite *DMRoomCreationTestSuite) TestDMRoomCreationWithMultipleUsers() {
 	api.On("GetProfileImage", matrixUserID).Return([]byte("fake-image-data"), nil)
 
 	// Post update mock - return the updated post with current timestamp
+	allowAnyGetPost(api)
 	api.On("UpdatePost", mock.AnythingOfType("*model.Post")).Return(func(post *model.Post) *model.Post {
 		// Simulate what Mattermost does - update the UpdateAt timestamp
 		updatedPost := post.Clone() // Copy the post
@@ -345,6 +347,7 @@ func (suite *DMRoomCreationTestSuite) TestDMRoomCreationFallbackName() {
 	api.On("GetProfileImage", matrixUserID).Return([]byte("fake-image-data"), nil)
 
 	// Post update mock - return the updated post with current timestamp
+	allowAnyGetPost(api)
 	api.On("UpdatePost", mock.AnythingOfType("*model.Post")).Return(func(post *model.Post) *model.Post {
 		// Simulate what Mattermost does - update the UpdateAt timestamp
 		updatedPost := post.Clone() // Copy the post
