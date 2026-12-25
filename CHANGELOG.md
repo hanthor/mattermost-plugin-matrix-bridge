@@ -15,6 +15,8 @@ Collect changes under `## [Unreleased]` until then.
   arrive in Mattermost in the wrong order.
 - Fixed: a message that was being delivered while the bridge looked for
   undelivered ones could, rarely, be sent twice.
+- Fixed: with encryption on, two encryption updates at the same moment could
+  crash the plugin.
 
 ## [0.1.1]
 
