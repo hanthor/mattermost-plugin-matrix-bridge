@@ -106,8 +106,7 @@ func TestEncryptedRoomsAreBridged(t *testing.T) {
 		info, _, err := h.Admin.GetFileInfo(ctx, post.FileIds[0])
 		require.NoError(t, err)
 		assert.Equal(t, "report.txt", info.Name)
-		data, _, err := h.Admin.GetFile(ctx, post.FileIds[0])
-		require.NoError(t, err)
+		data := DownloadFile(t, h.Admin, post.FileIds[0])
 		assert.Equal(t, "report from an encrypted client", string(data))
 	})
 

@@ -276,3 +276,17 @@ func roomTexts(t *testing.T, cs *client.CSAPI, roomID string) []string {
 		from = next
 	}
 }
+
+// DownloadFile fetches a file of a post that just arrived. Mattermost saves the
+// post first and ties its files to the channel right after, and refuses the
+// download in between, so this waits until the file is available.
+func DownloadFile(t *testing.T, cl *model.Client4, fileID string) []byte {
+	t.Helper()
+	var data []byte
+	WaitFor(t, bridgeTimeout, "the file to be available", func() bool {
+		var err error
+		data, _, err = cl.GetFile(context.Background(), fileID)
+		return err == nil
+	})
+	return data
+}

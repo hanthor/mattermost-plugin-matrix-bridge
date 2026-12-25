@@ -129,8 +129,7 @@ func TestFiles(t *testing.T) {
 		}
 		for _, f := range files {
 			_, info := arrived(f.name)
-			data, _, err := h.Admin.GetFile(ctx, info.Id)
-			require.NoError(t, err)
+			data := DownloadFile(t, h.Admin, info.Id)
 			assert.True(t, bytes.Equal(f.data, data), "%s arrives unchanged", f.name)
 		}
 		post, _ := arrived("cat.txt")
