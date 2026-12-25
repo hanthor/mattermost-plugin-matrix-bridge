@@ -27,6 +27,10 @@ func TestMASWithMattermostAsProvider(t *testing.T) {
 	ctx := context.Background()
 	masAdmin := mas.New("http://"+stack.hosts["mas:8080"], masAdminID, masAdminPass)
 
+	// The bridge makes an account for each new person. It is off while the test
+	// does the same by hand for Ada, or the two would compete for the name.
+	_, err := stack.MMAdmin.DisablePlugin(ctx, PluginID)
+	require.NoError(t, err)
 	ada, _, err := stack.MMAdmin.CreateUser(ctx, &model.User{Username: "ada", Email: "ada@example.com", Password: dexUserPass})
 	require.NoError(t, err)
 
@@ -40,6 +44,8 @@ func TestMASWithMattermostAsProvider(t *testing.T) {
 		// The subject is the person's Mattermost user ID: the id the userinfo endpoint returns.
 		require.NoError(t, masAdmin.LinkUpstream(ctx, masID, masProviderID, ada.Id, "ada@example.com"))
 	})
+	_, err = stack.MMAdmin.EnablePlugin(ctx, PluginID)
+	require.NoError(t, err)
 
 	t.Run("signing in with a Mattermost account lands on the mirror account", func(t *testing.T) {
 		loginToken := walkMatrixSSO(t, stack, "ada@example.com")

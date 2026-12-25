@@ -595,3 +595,30 @@ func (f *fakeSynapse) setDown(down bool) {
 	defer f.mu.Unlock()
 	f.down = down
 }
+
+// Creating a person and adding them to a channel reach the bridge at the same
+// time. The account made for one must not look like a stranger's to the other.
+func TestMirrorAccountIsMadeOnceWhenAskedForTwice(t *testing.T) {
+	const people = 20
+	var users []*model.User
+	for i := range people {
+		users = append(users, &model.User{Id: model.NewId(), Username: fmt.Sprintf("person%d", i)})
+	}
+	hs := newFakeSynapse(t)
+	p, _ := newMirrorTestBridge(t, hs, users...)
+
+	var wg sync.WaitGroup
+	for _, u := range users {
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				id, err := p.mattermostToMatrixBridge.ensureMirrorAccount(u.Id)
+				assert.NoError(t, err)
+				assert.Equal(t, "@"+u.Username+":example.com", id)
+			}()
+		}
+	}
+	wg.Wait()
+	assert.Len(t, hs.created, people, "one account for each person")
+}
