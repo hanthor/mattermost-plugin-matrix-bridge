@@ -44,6 +44,9 @@ type Plugin struct {
 	// matrixClient is the client used to communicate with Matrix servers.
 	matrixClient *matrix.Client
 
+	// newRoomPosts holds posts made while a new channel's room is being created.
+	newRoomPosts newRoomPosts
+
 	// postTracker tracks post creation timestamps to detect redundant edits
 	postTracker *PostTracker
 
@@ -530,6 +533,10 @@ func (p *Plugin) ChannelHasBeenCreated(_ *plugin.Context, channel *model.Channel
 		return // the conversation already has its room
 	}
 
+	// Whatever is posted from now until the room is mapped waits for it.
+	p.newRoomPosts.begin(channel.Id)
+	defer p.releaseNewRoomPosts(channel.Id)
+
 	p.logger.LogInfo("New channel created, creating Matrix room", "channel_id", channel.Id, "channel_name", channel.Name, "type", channel.Type)
 
 	// Use the configured Matrix server domain (the server_name, not the URL domain)
@@ -599,6 +606,7 @@ func (p *Plugin) ChannelHasBeenCreated(_ *plugin.Context, channel *model.Channel
 		p.logger.LogError("Failed to save reverse room mapping", "error", err, "channel_id", channel.Id, "room_id", roomID)
 	}
 	p.InvalidateChannelMapping(channel.Id)
+	p.releaseNewRoomPosts(channel.Id)
 
 	// If the channel belongs to a team, add it to the team's Matrix space
 	if channel.TeamId != "" {
@@ -646,33 +654,7 @@ func (p *Plugin) MessageHasBeenPosted(_ *plugin.Context, post *model.Post) {
 		return
 	}
 
-	// Check if this channel is mapped to a Matrix room
-	mappingKey := kvstore.BuildChannelMappingKey(post.ChannelId)
-	roomIDBytes, err := p.kvstore.Get(mappingKey)
-	if err != nil || len(roomIDBytes) == 0 {
-		// No mapping: only a direct conversation everyone agreed to bridge
-		// gets a room made for it.
-		if !p.shouldBridgeUnmappedPost(post.ChannelId) {
-			return
-		}
-		if err := p.mattermostToMatrixBridge.SyncPostToMatrix(post, post.ChannelId); err != nil {
-			p.logger.LogError("Failed to sync direct message to Matrix", "error", err, "post_id", post.Id)
-		}
-		return
-	}
-
-	// Shared channels are delivered through OnSharedChannelsSyncMsg, which also
-	// carries attachments. Let that path own them so a post is never sent twice.
-	if channel, appErr := p.API.GetChannel(post.ChannelId); appErr == nil && channel != nil && channel.IsShared() {
-		return
-	}
-
-	roomID := string(roomIDBytes)
-	p.logger.LogDebug("Syncing message to Matrix", "channel_id", post.ChannelId, "room_id", roomID, "post_id", post.Id)
-
-	// The post is journaled and sent in order with the channel's other changes;
-	// attachments are uploaded as part of sending it.
-	p.sendOutbound(outboxOpPost, post, nil, post.ChannelId)
+	p.relayNewPost(post, true)
 }
 
 // postOriginatedFromMatrix reports whether a post was created by the inbound
