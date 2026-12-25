@@ -1,7 +1,6 @@
-# Prepares releases by itself. Once a commit on master has passed every test, and
-# the newest version in CHANGELOG.md has not been released, this builds it and leaves
-# a draft on the releases page. Publishing the draft there creates the tag. Until
-# then each tested commit on master replaces the draft with a newer build.
+# Makes releases by itself. Once a commit on master has passed every test, and the
+# newest version in CHANGELOG.md has not been released, this builds and publishes it,
+# which also creates the tag.
 #
 # Pull requests that touch how a release is made build the files and stop there, as
 # does running this by hand on another branch than master.
@@ -42,7 +41,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       sha: ${{ steps.plan.outputs.sha }}
       build: ${{ steps.plan.outputs.build }}
-      draft: ${{ steps.plan.outputs.draft }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,23 +57,23 @@ jobs:
           sha=$(git rev-parse HEAD)
           tag=$(build/release.sh --next)
           build=true
-          draft=$FOR_REAL
+          publish=$FOR_REAL
           if [ "$FOR_REAL" = true ]; then
             if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
               echo "$tag is released already. Add a newer version to CHANGELOG.md for the next one." >> "$GITHUB_STEP_SUMMARY"
               build=false
-              draft=false
+              publish=false
             else
               for workflow in ci e2e; do
                 result=$(gh api "repos/$GH_REPO/actions/workflows/$workflow.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].conclusion // "not finished"')
                 if [ "$result" != success ]; then
-                  echo "::error::The $workflow workflow has not passed on $sha ($result), so $tag is not prepared."
+                  echo "::error::The $workflow workflow has not passed on $sha ($result), so $tag is not released."
                   exit 1
                 fi
               done
             fi
           fi
-          printf '%s\n' "tag=$tag" "sha=$sha" "build=$build" "draft=$draft" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "tag=$tag" "sha=$sha" "build=$build" "publish=$publish" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: plan
@@ -108,9 +107,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  draft:
+  publish:
     needs: [plan, build]
-    if: needs.plan.outputs.draft == 'true'
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -126,14 +125,15 @@ jobs:
           name: release
           path: release
 
-      - name: Leave a draft of the release
+      - name: Publish the release
         run: |
-          # Replace the draft of an earlier commit. A published release is never touched.
+          # Clear away a draft of this version that was never published.
           gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
             while read -r id; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
-          args=(--draft --target "$SHA" --title "$TAG" --notes-file release/NOTES.md)
+          args=(--target "$SHA" --title "$TAG" --notes-file release/NOTES.md)
           if [[ $TAG == *-* ]]; then
             args+=(--prerelease)
           fi
+          # The files are uploaded first; the release goes public when all are there.
           gh release create "$TAG" "${args[@]}" release/*.tar.gz release/SHA256SUMS
-          echo "$TAG is ready to publish: $GITHUB_SERVER_URL/$GH_REPO/releases" >> "$GITHUB_STEP_SUMMARY"
+          echo "$TAG is out: $GITHUB_SERVER_URL/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

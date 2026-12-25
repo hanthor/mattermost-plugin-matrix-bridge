@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sync"
+
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
@@ -26,6 +28,7 @@ type MattermostToMatrixBridge struct {
 	*BridgeUtils
 	fileTracker FileTracker
 	postTracker PostTrackerInterface
+	mirrorTurns sync.Map // Mattermost user ID -> *sync.Mutex, while an account is made
 }
 
 // NewMattermostToMatrixBridge creates a new MattermostToMatrixBridge instance

@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
@@ -337,9 +338,35 @@ func (b *MattermostToMatrixBridge) ensureMirrorAccount(userID string) (string, e
 	if appErr != nil {
 		return "", errors.Wrap(appErr, "failed to get Mattermost user for mirror mode")
 	}
+	acct, created, err := b.registerMirrorAccount(store, user)
+	if err != nil {
+		return "", err
+	}
+	if !created {
+		return acct.MatrixUserID, nil
+	}
 
 	config := b.configGetter.getConfiguration()
-	password := config.MirrorModePassword
+	b.setSharedMirrorPassword(acct.MatrixUserID, config.MirrorModePassword)
+	b.provisionMAS(user, acct)
+	if config.SyncUserProfiles {
+		b.syncMirrorProfile(user)
+	}
+	return acct.MatrixUserID, nil
+}
+
+// registerMirrorAccount registers and records the account of a user who has
+// none. Several hooks can ask for a new person at the same time; they take
+// turns, or one would take the account another just made for a stranger's.
+func (b *MattermostToMatrixBridge) registerMirrorAccount(store *mirrorStore, user *model.User) (acct *mirrorAccount, created bool, err error) {
+	turn, _ := b.mirrorTurns.LoadOrStore(user.Id, &sync.Mutex{})
+	turn.(*sync.Mutex).Lock()
+	defer turn.(*sync.Mutex).Unlock()
+	if acct, ok := store.Account(user.Id); ok {
+		return acct, false, nil
+	}
+
+	password := b.configGetter.getConfiguration().MirrorModePassword
 	if password != "" {
 		b.logger.LogWarn("mirror_mode_password is set: every mirrored account gets this one password. Leave it empty and let people claim their account instead")
 	}
@@ -347,20 +374,20 @@ func (b *MattermostToMatrixBridge) ensureMirrorAccount(userID string) (string, e
 	base := mirrorLocalpart(user.Username)
 	for attempt := 0; attempt < maxMirrorLocalpartAttempts; attempt++ {
 		localpart := localpartCandidate(base, attempt)
-		if owner := store.LocalpartOwner(localpart); owner != "" && owner != userID {
+		if owner := store.LocalpartOwner(localpart); owner != "" && owner != user.Id {
 			continue
 		}
 
 		// An earlier attempt may have registered the account and crashed
 		// before recording it; that account is ours, anything else is not.
-		wasPending := store.pendingOwner(localpart) == userID
-		store.setPending(localpart, userID)
+		wasPending := store.pendingOwner(localpart) == user.Id
+		store.setPending(localpart, user.Id)
 
-		matrixUserID, created, err := b.matrixClient.RegisterMirrorUser(localpart, password)
+		matrixUserID, registered, err := b.matrixClient.RegisterMirrorUser(localpart, password)
 		if err != nil {
-			return "", errors.Wrapf(err, "failed to register mirror account %q", localpart)
+			return nil, false, errors.Wrapf(err, "failed to register mirror account %q", localpart)
 		}
-		if !created && !wasPending {
+		if !registered && !wasPending {
 			b.logger.LogWarn("Mirror account name is taken by an account the bridge does not own; using another name",
 				"localpart", localpart, "mattermost_username", user.Username)
 			store.markForeign(localpart)
@@ -368,27 +395,21 @@ func (b *MattermostToMatrixBridge) ensureMirrorAccount(userID string) (string, e
 		}
 
 		acct := &mirrorAccount{
-			MattermostUserID: userID,
+			MattermostUserID: user.Id,
 			MatrixUserID:     matrixUserID,
 			Localpart:        localpart,
 			Collision:        attempt > 0,
 			CreatedAt:        time.Now().Unix(),
 		}
 		if err := store.save(acct); err != nil {
-			return "", err
+			return nil, false, err
 		}
 		recordAccountMode(b.kvstore, accountModeMirror)
-		b.setSharedMirrorPassword(matrixUserID, password)
-		b.provisionMAS(user, acct)
 		b.metrics.RecordGhostUserCreated()
-		b.logger.LogInfo("Created mirror account", "mattermost_user_id", userID, "matrix_user_id", matrixUserID, "collision", acct.Collision)
-
-		if config.SyncUserProfiles {
-			b.syncMirrorProfile(user)
-		}
-		return matrixUserID, nil
+		b.logger.LogInfo("Created mirror account", "mattermost_user_id", user.Id, "matrix_user_id", matrixUserID, "collision", acct.Collision)
+		return acct, true, nil
 	}
-	return "", errors.Errorf("no free Matrix localpart for Mattermost user %q after %d attempts", user.Username, maxMirrorLocalpartAttempts)
+	return nil, false, errors.Errorf("no free Matrix localpart for Mattermost user %q after %d attempts", user.Username, maxMirrorLocalpartAttempts)
 }
 
 // openIDService is the Mattermost auth service name for generic OpenID Connect.

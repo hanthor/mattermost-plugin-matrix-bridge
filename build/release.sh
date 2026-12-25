@@ -37,7 +37,7 @@ if [ -z "${notes//[[:space:]]/}" ]; then
 fi
 
 # The version of a build comes from the tag on the commit, which does not exist
-# until the release is published, so name it here. The binaries carry no debug symbols.
+# until the release is made, so name it here. The binaries carry no debug symbols.
 env -u MM_DEBUG -u MM_SERVICESETTINGS_ENABLEDEVELOPER \
 	make dist BUILD_TAG_CURRENT="$tag" GO_BUILD_FLAGS="-ldflags '-s -w'"
 
