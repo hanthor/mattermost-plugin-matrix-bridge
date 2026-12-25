@@ -9,7 +9,7 @@
 | [BRIDGE_OVERVIEW.md](BRIDGE_OVERVIEW.md) | How the bridge works: ghost users, spaces, federation, security model, supported features | Admins, developers |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Components, data flow, KV storage schema, extension points | Developers |
 | [BATCH_OPERATIONS.md](BATCH_OPERATIONS.md) | Event queue and batching design | Developers |
-| [CALLS_AND_MIRROR_MODE.md](CALLS_AND_MIRROR_MODE.md) | Design: how calls are bridged, and the scenarios mirror mode must handle for a migration | Admins, developers |
+| [CALLS_AND_MIRROR_MODE.md](CALLS_AND_MIRROR_MODE.md) | How calls are bridged and how to set up Element Call, and the scenarios mirror mode must handle for a migration | Admins, developers |
 | [MIRROR_MODE_SETUP.md](MIRROR_MODE_SETUP.md) | Experimental mirror mode on a dedicated homeserver | Admins |
 | [NOTIFICATIONS.md](NOTIFICATIONS.md) | Mentions, keywords and what notifies whom across the bridge | Everyone |
 | [PRIVACY.md](PRIVACY.md) | What is copied where, who can read it, retention and erasure gaps | Administrators |
@@ -18,6 +18,9 @@
 | [MAS_SETUP.md](MAS_SETUP.md) | Shared login: Matrix Authentication Service with an OpenID Connect provider | Admins |
 | [../LOCAL_DEVELOPMENT.md](../LOCAL_DEVELOPMENT.md) | Docker Compose stack with Mattermost, Synapse and Element | Developers |
 | [WALKTHROUGH.md](WALKTHROUGH.md) | Screenshot tour of a bridged channel, generated from the current code | Everyone |
+| [HOMESERVERS.md](HOMESERVERS.md) | Which homeservers and Mattermost versions are tested, and what differs | Admins |
+| [RELEASING.md](RELEASING.md) | How a release is made | Maintainers |
+| [../CHANGELOG.md](../CHANGELOG.md) | What changed in each version | Everyone |
 | [../e2e/README.md](../e2e/README.md) | Complement end-to-end suite and how to run it | Developers |
 
 ## Where to start

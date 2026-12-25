@@ -38,6 +38,8 @@ type recordingHomeserver struct {
 	requests []recordedRequest
 	server   *httptest.Server
 	counter  int
+	state    map[string]string // event type -> content served for GET .../state/<type>/
+	denied   string            // PUTs whose path contains this get M_FORBIDDEN
 }
 
 func newRecordingHomeserver(t *testing.T) *recordingHomeserver {
@@ -50,6 +52,17 @@ func newRecordingHomeserver(t *testing.T) *recordingHomeserver {
 		var body map[string]any
 		_ = json.Unmarshal(raw, &body)
 		path := r.URL.Path
+		if h.denied != "" && r.Method == http.MethodPut && strings.Contains(path, h.denied) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"errcode":"M_FORBIDDEN","error":"no"}`))
+			return
+		}
+		for eventType, content := range h.state {
+			if r.Method == http.MethodGet && strings.Contains(path, "/state/"+eventType) {
+				_, _ = w.Write([]byte(content))
+				return
+			}
+		}
 		if r.Method == http.MethodPut {
 			h.requests = append(h.requests, recordedRequest{Method: r.Method, Path: path, Body: body})
 			h.counter++
@@ -313,9 +326,13 @@ func TestStartCallJoinableFromBothSides(t *testing.T) {
 		posts = append(posts, args.Get(0).(*model.Post).Clone())
 	}).Return(&model.Post{Id: "card1"}, nil).Maybe()
 
-	joinURL, err := p.StartCall("mm-ada", callTestChannel, "")
+	hs.state = map[string]string{"m.room.join_rules": `{"join_rule":"public"}`}
+
+	personalURL, note, err := p.StartCall("mm-ada", callTestChannel, "")
 	require.NoError(t, err)
-	assert.Equal(t, "https://call.example.com/room?roomId=%21room%3Aexample.com&name=Ada+Admin", joinURL)
+	assert.Empty(t, note, "everybody can join")
+	assert.Equal(t, "https://call.example.com/room?roomId=%21room%3Aexample.com&name=Ada%20Admin", personalURL, "the starter's own link")
+	joinURL := "https://call.example.com/room?roomId=%21room%3Aexample.com&name=" // what everybody else gets
 
 	widgets := hs.puts("/state/" + widgetStateEventType + "/" + callWidgetID(callTestChannel))
 	require.Len(t, widgets, 1, "Element gets a widget for the call")
@@ -327,12 +344,14 @@ func TestStartCallJoinableFromBothSides(t *testing.T) {
 	require.Len(t, posts, 1, "Mattermost gets a card with a join button")
 	assert.Equal(t, matrixCallPostType, posts[0].Type)
 	assert.Equal(t, joinURL, posts[0].Props["join_url"])
+	assert.Equal(t, joinURL+"{display_name}", posts[0].Props["join_template"], "the card fills in who looks at it")
+	assert.Contains(t, posts[0].Message, "[Join the call]("+joinURL+")", "the mobile apps show only the message")
 	assert.Equal(t, "Town", posts[0].Props["title"], "defaults to the channel name")
 
 	// One call per room: asking again returns the running one.
-	again, err := p.StartCall("mm-ada", callTestChannel, "Another")
+	again, _, err := p.StartCall("mm-ada", callTestChannel, "Another")
 	require.NoError(t, err)
-	assert.Equal(t, joinURL, again)
+	assert.Equal(t, personalURL, again)
 	assert.Len(t, posts, 1)
 	assert.Len(t, hs.puts("/send/m.room.message/"), 1)
 }
@@ -341,31 +360,91 @@ func TestStartCallExplainsWhatIsMissing(t *testing.T) {
 	hs := newRecordingHomeserver(t)
 	p, api := newCallsTestPlugin(t, hs, callsModePresence)
 	api.On("GetUser", "mm-ada").Return(&model.User{Id: "mm-ada", Username: "ada"}, nil).Maybe()
-	_, err := p.StartCall("mm-ada", callTestChannel, "")
+	_, _, err := p.StartCall("mm-ada", callTestChannel, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not configured")
 
 	p.configuration.CallsMode = callsModeElementCall
 	p.configuration.ElementCallURL = "javascript:alert({room_id})"
-	_, err = p.StartCall("mm-ada", callTestChannel, "")
+	_, _, err = p.StartCall("mm-ada", callTestChannel, "")
 	require.Error(t, err)
 
 	p.configuration.ElementCallURL = "https://call.example.com/{room_id}"
 	require.NoError(t, p.kvstore.Delete(kvstore.BuildChannelMappingKey(callTestChannel)))
-	_, err = p.StartCall("mm-ada", callTestChannel, "")
+	_, _, err = p.StartCall("mm-ada", callTestChannel, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not bridged")
 }
 
-func TestExpandCallURL(t *testing.T) {
-	got, err := expandCallURL("https://c.example/r?id={room_id}&n={display_name}", map[string]string{"room_id": "!a:b", "display_name": "Ada & Bob"})
-	require.NoError(t, err)
-	assert.Equal(t, "https://c.example/r?id=%21a%3Ab&n=Ada+%26+Bob", got)
-
-	for _, bad := range []string{"ftp://x.example", "javascript:alert(1)", "//no-scheme.example", "not a url"} {
-		_, err := expandCallURL(bad, nil)
+func TestCallJoinTemplate(t *testing.T) {
+	const room = "!a:b"
+	full := "/room/#/Ops%20%26%20Dev?roomId=%21a%3Ab&viaServers=hs.example&displayName={display_name}"
+	for configured, want := range map[string]string{
+		"https://call.example.com":                "https://call.example.com" + full,
+		" https://call.example.com/ ":             "https://call.example.com" + full,
+		"https://call.example.com/room/":          "https://call.example.com" + full,
+		"https://example.com/call":                "https://example.com/call" + full,
+		"https://c.example/r?id={room_id}":        "https://c.example/r?id=%21a%3Ab",
+		"https://c.example/{room_name}#{user_id}": "https://c.example/Ops%20%26%20Dev#{user_id}",
+		"https://c.example/fixed?x=1":             "https://c.example/fixed?x=1",
+	} {
+		got, err := callJoinTemplate(configured, room, "Ops & Dev", "hs.example")
+		require.NoError(t, err, configured)
+		assert.Equal(t, want, got, configured)
+	}
+	for _, bad := range []string{"ftp://x.example", "javascript:alert(1)", "//no-scheme.example", "not a url", ""} {
+		_, err := callJoinTemplate(bad, room, "x", "y")
 		assert.Error(t, err, bad)
 	}
+	assert.Equal(t, "https://c.example/?n=Ada%20%26%20Bob&u=u1", personalCallURL("https://c.example/?n={display_name}&u={user_id}", "Ada & Bob", "u1"))
+}
+
+// Joining a call writes a state event, which only moderators may do in a room
+// with the usual settings.
+func TestStartCallLetsEverybodyInTheRoomJoin(t *testing.T) {
+	start := func(t *testing.T, levels, joinRule, denied string) (*recordingHomeserver, string) {
+		hs := newRecordingHomeserver(t)
+		p, api := newCallsTestPlugin(t, hs, callsModeElementCall)
+		p.configuration.ElementCallURL = "https://call.example.com"
+		seedGhost(t, p, api, &model.User{Id: "mm-ada", Username: "ada"})
+		api.On("CreatePost", mock.Anything).Return(&model.Post{Id: "card1"}, nil).Maybe()
+		hs.state = map[string]string{"m.room.power_levels": levels, "m.room.join_rules": `{"join_rule":"` + joinRule + `"}`}
+		hs.denied = denied
+		_, note, err := p.StartCall("mm-ada", callTestChannel, "")
+		require.NoError(t, err)
+		return hs, note
+	}
+	const powerLevels = "/state/m.room.power_levels"
+
+	t.Run("opens the permission when nobody chose a level", func(t *testing.T) {
+		hs, note := start(t, `{"state_default":50,"ban":77,"events":{"m.room.name":50}}`, "public", "")
+		puts := hs.puts(powerLevels)
+		require.Len(t, puts, 1)
+		assert.Equal(t, map[string]any{"m.room.name": 50.0, callMemberEventLegacy: 0.0, callMemberEventRTC: 0.0}, puts[0].Body["events"])
+		assert.Equal(t, 77.0, puts[0].Body["ban"], "the rest is kept")
+		assert.Empty(t, note)
+	})
+	t.Run("changes nothing when everybody can join already", func(t *testing.T) {
+		hs, note := start(t, `{"events":{"org.matrix.msc3401.call.member":0}}`, "knock", "")
+		assert.Empty(t, hs.puts(powerLevels))
+		assert.Empty(t, note)
+	})
+	t.Run("respects a level somebody chose", func(t *testing.T) {
+		hs, note := start(t, `{"events":{"org.matrix.msc3401.call.member":50}}`, "public", "")
+		assert.Empty(t, hs.puts(powerLevels))
+		assert.Contains(t, note, "Only moderators")
+	})
+	t.Run("says what to do when the bridge may not change it", func(t *testing.T) {
+		hs, note := start(t, `{"state_default":50}`, "public", powerLevels)
+		assert.Contains(t, note, "Roles & Permissions")
+		notices := hs.puts("/send/m.room.message/")
+		require.Len(t, notices, 2, "the room is told too, then the call is announced")
+		assert.Contains(t, notices[0].Body["body"], "Only moderators can join calls")
+	})
+	t.Run("says who can join a private room", func(t *testing.T) {
+		_, note := start(t, `{"state_default":0}`, "invite", "")
+		assert.Contains(t, note, "The Matrix room is private")
+	})
 }
 
 func TestFormatCallDuration(t *testing.T) {

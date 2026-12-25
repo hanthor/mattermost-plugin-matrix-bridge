@@ -91,5 +91,5 @@ export const api = {
     startLink: () => request<LinkCode>('POST', '/me/link'),
     unlink: () => request<{ok: boolean}>('DELETE', '/me/link'),
     bridge: (channelId: string) => request<{message: string}>('POST', `/channels/${channelId}/bridge`),
-    startCall: (channelId: string, title: string) => request<{join_url: string}>('POST', `/channels/${channelId}/call`, {title}),
+    startCall: (channelId: string, title: string) => request<{join_url: string; note?: string}>('POST', `/channels/${channelId}/call`, {title}),
 };

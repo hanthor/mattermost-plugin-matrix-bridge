@@ -77,8 +77,9 @@ gaps and to integrate deeper on both sides is in [docs/ROADMAP.md](docs/ROADMAP.
   Professional/Enterprise) is optional; it adds attachment and profile-image
   sync through Mattermost's own sync framework. Without it the bridge runs in
   hooks-only mode and still bridges everything in the table above.
-- A Matrix homeserver that supports Application Services (Synapse, Dendrite,
-  Conduit/conduwuit). Tested against Synapse.
+- A Matrix homeserver that supports Application Services. Tested on Synapse and
+  Tuwunel (which does not pass on presence from Matrix); see
+  [docs/HOMESERVERS.md](docs/HOMESERVERS.md).
 - Network access from the Mattermost server to the homeserver's client API,
   and from the homeserver to the Mattermost site URL.
 
@@ -86,8 +87,13 @@ gaps and to integrate deeper on both sides is in [docs/ROADMAP.md](docs/ROADMAP.
 
 ### 1. Mattermost side
 
-1. Download the latest release and upload it in **System Console → Plugins →
-   Plugin Management**, or run `make deploy` against a dev server.
+1. Download the plugin from the
+   [releases page](https://github.com/hanthor/mattermost-plugin-matrix-bridge/releases):
+   the `linux-amd64` file for most servers, `linux-arm64` for ARM ones. Upload it in
+   **System Console → Plugins → Plugin Management**. If uploads are off, set
+   `PluginSettings.EnableUploads` to `true` in Mattermost's configuration. If the
+   upload fails with "413 Request Entity Too Large", raise `client_max_body_size`
+   in your proxy.
 2. Open **System Console → Plugins → Mattermost bridge for Matrix** and set:
    - **Matrix Server URL**: the homeserver's client API URL as seen from the
      Mattermost server, e.g. `https://matrix.example.com`.
@@ -138,6 +144,14 @@ Bridging commands require permission to manage the channel; commands that
 affect the whole server require a system administrator. `/matrix help` shows
 each person the ones they can use.
 
+### Upgrading
+
+Read the [changelog](CHANGELOG.md), then upload the new file the same way.
+Mattermost replaces the running version and keeps the settings, room mappings and
+linked accounts. Matrix messages sent during the switch arrive afterwards;
+Mattermost messages posted in those few seconds are not bridged, so choose a quiet
+moment.
+
 ## Configuration reference
 
 | Setting | Description |
@@ -150,6 +164,9 @@ each person the ones they can use.
 | Bridge Direct Messages | Allows private conversations across the bridge for people who agree with `/matrix dm on`. Off by default. |
 | Sync Typing, Presence and Read State | Shows typing, status and read receipts in Matrix, and marks channels read for linked people. Off by default. |
 | Bridge Encrypted Rooms | Reads and writes end-to-end encrypted rooms. Off by default; see [docs/ENCRYPTION.md](docs/ENCRYPTION.md). |
+| Calls | Announces calls on both sides (default), or also lets `/matrix call` start calls both sides can join, or is off. |
+| Element Call URL | Address of your Element Call, for `/matrix call`. See [setting up calls](docs/CALLS_AND_MIRROR_MODE.md#setting-up-calls-both-sides-can-join). |
+| Element Web URL | Your Element, for links that open a room. Uses matrix.to when empty. |
 | Matrix User Prefix | Prefix of Mattermost accounts created for Matrix users (default `matrix`). |
 | Matrix Rate Limiting | How aggressively the plugin throttles requests to the homeserver. |
 | Mirror Mode (experimental) | Takes over a dedicated homeserver and creates real `@username` accounts instead of ghosts. See [docs/MIRROR_MODE_SETUP.md](docs/MIRROR_MODE_SETUP.md). |
@@ -201,4 +218,4 @@ Regenerate emoji mappings with `make generate-emoji` and Go mocks with
 
 ## License
 
-MIT License - see [LICENSE](LICENSE).
+Apache License 2.0 - see [LICENSE](LICENSE).

@@ -20,8 +20,7 @@ var verifyCall = regexp.MustCompile(`capabilities\.Verify\(t, "([^"]+)"`)
 // notProbed lists the rows that cannot be checked by a test, with the reason.
 // Each must be a recorded gap: a feature is never supported without a probe.
 var notProbed = map[string]string{
-	"calls.media":      "audio and video relay is not planned; there is no behavior to observe",
-	"calls.recordings": "needs a recorded call, which takes a license and the calls-offloader recording service",
+	"calls.media": "audio and video relay is not planned; there is no behavior to observe",
 }
 
 func TestEveryCapabilityIsProbedByATest(t *testing.T) {

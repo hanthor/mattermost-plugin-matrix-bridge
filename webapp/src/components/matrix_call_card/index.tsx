@@ -2,6 +2,9 @@
 // See LICENSE.txt for license information.
 
 import React from 'react';
+import {useSelector} from 'react-redux';
+
+import {getCurrentUser} from 'mattermost-redux/selectors/entities/users';
 
 type CallPost = {
     message?: string;
@@ -32,6 +35,25 @@ export function safeJoinURL(value: unknown): string {
     return typeof value === 'string' && (/^https?:\/\//i).test(value) ? value : '';
 }
 
+type Viewer = {
+    id: string;
+    username: string;
+    first_name?: string;
+    last_name?: string;
+};
+
+// personalJoinURL fills the viewer's own name into the join address, so that
+// Element Call does not have to ask a guest for one.
+export function personalJoinURL(template: unknown, viewer?: Viewer): string {
+    if (typeof template !== 'string' || !viewer) {
+        return '';
+    }
+    const name = [viewer.first_name, viewer.last_name].filter(Boolean).join(' ') || viewer.username;
+    return safeJoinURL(template.
+        split('{display_name}').join(encodeURIComponent(name)).
+        split('{user_id}').join(encodeURIComponent(viewer.id)));
+}
+
 const cardStyle: React.CSSProperties = {
     border: '1px solid rgba(var(--center-channel-color-rgb), 0.16)',
     borderRadius: 8,
@@ -55,12 +77,15 @@ const buttonStyle: React.CSSProperties = {
 
 // MatrixCallCard renders a call that is running, or ran, in a Matrix room.
 const MatrixCallCard = ({post}: Props) => {
+    const viewer = useSelector(getCurrentUser) as Viewer | undefined;
     const p = post.props || {};
     const endAt = Number(p.end_at) || 0;
     const startAt = Number(p.start_at) || 0;
     const ended = endAt > 0;
     const participants = Array.isArray(p.participants) ? (p.participants as unknown[]).filter((n): n is string => typeof n === 'string') : [];
-    const joinURL = safeJoinURL(p.join_url);
+    const joinURL = personalJoinURL(p.join_template, viewer) || safeJoinURL(p.join_url);
+    const elementURL = safeJoinURL(p.element_url);
+    const isElementCall = typeof p.join_template === 'string';
     const title = typeof p.title === 'string' && p.title ? p.title : 'Call in Matrix';
 
     return (
@@ -86,7 +111,17 @@ const MatrixCallCard = ({post}: Props) => {
                     rel='noopener noreferrer'
                     style={buttonStyle}
                 >
-                    {'Join in Element'}
+                    {isElementCall ? 'Join the call' : 'Join in Element'}
+                </a>
+            )}
+            {!ended && elementURL && (
+                // eslint-disable-next-line @mattermost/use-external-link
+                <a
+                    href={elementURL}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                >
+                    {'I have a Matrix account: open in Element'}
                 </a>
             )}
         </div>

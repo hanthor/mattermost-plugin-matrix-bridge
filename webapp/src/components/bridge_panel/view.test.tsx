@@ -112,8 +112,9 @@ describe('BridgePanelView', () => {
         render(props({channel: channel({can_call: true}), onStartCall}));
         click('Start a call');
         expect(onStartCall).toHaveBeenCalled();
-        render(props({channel: channel({can_call: true}), callURL: 'https://call.example.com/x'}));
+        render(props({channel: channel({can_call: true}), callURL: 'https://call.example.com/x', callNote: 'The Matrix room is private'}));
         expect(find('a', 'join')?.getAttribute('href')).toBe('https://call.example.com/x');
+        expect(text()).toContain('The Matrix room is private');
     });
 
     test('lets someone who may bridge an unbridged channel do it with a button', () => {

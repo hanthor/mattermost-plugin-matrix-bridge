@@ -24,6 +24,7 @@ const BridgePanel = () => {
     const [claim, setClaim] = useState<Claim | null>(null);
     const [linkCode, setLinkCode] = useState<LinkCode | null>(null);
     const [callURL, setCallURL] = useState('');
+    const [callNote, setCallNote] = useState('');
     const [busy, setBusy] = useState(false);
 
     const loadMe = useCallback(async () => {
@@ -90,6 +91,7 @@ const BridgePanel = () => {
             claim={claim}
             linkCode={linkCode}
             callURL={callURL}
+            callNote={callNote}
             busy={busy}
             onClaim={() => run(async () => {
                 setClaim(await api.claim());
@@ -110,6 +112,7 @@ const BridgePanel = () => {
             onStartCall={() => run(async () => {
                 const res = await api.startCall(channelId, '');
                 setCallURL(res.join_url);
+                setCallNote(res.note || '');
             })}
         />
     );

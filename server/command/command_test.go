@@ -56,8 +56,8 @@ func (m *mockPlugin) MigrateGhostsToMirror(_ bool) (GhostMigrationReport, error)
 	return GhostMigrationReport{}, nil
 }
 
-func (m *mockPlugin) StartCall(_, _, _ string) (string, error) {
-	return "", nil
+func (m *mockPlugin) StartCall(_, _, _ string) (string, string, error) {
+	return "", "", nil
 }
 
 func (m *mockPlugin) PlanChannelHistory(_ string, _ int) (HistoryReport, error) {

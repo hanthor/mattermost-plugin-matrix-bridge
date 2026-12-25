@@ -175,3 +175,17 @@ func (c *Client) GetPowerLevels(roomID string) (map[string]any, error) {
 	}
 	return levels, nil
 }
+
+// GetRoomStateContent returns the content of a state event with an empty state
+// key, as the bridge bot sees it.
+func (c *Client) GetRoomStateContent(roomID, eventType string) (map[string]any, error) {
+	var content map[string]any
+	status, err := c.getJSON(c.serverURL+"/_matrix/client/v3/rooms/"+url.PathEscape(roomID)+"/state/"+url.PathEscape(eventType)+"/", &content)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("could not read %s of the room: status %d", eventType, status)
+	}
+	return content, nil
+}

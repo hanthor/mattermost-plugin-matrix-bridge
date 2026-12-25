@@ -21,7 +21,8 @@ Run it with `make e2e-tuwunel`.
 ## Results on Tuwunel
 
 `make e2e-tuwunel` (also a CI job) runs the whole suite. After the fixes below,
-every test passes except the ones skipped for the reasons listed.
+every test passes except the one skipped for the reason listed. The version
+tested is 2.1.1.
 
 Fixed in the bridge: it recognised "already in the room" by Synapse's error
 text, so inviting someone who was already joined failed on Tuwunel. It now
@@ -34,21 +35,28 @@ Fixed in the test setup, not the bridge:
   offers for download has it). The Tuwunel image adds it at start.
 - **Outage test** read the room with a start token (`from=s0`) that Tuwunel
   rejects; it now reads back from the end of the room.
+- **Delivery at start.** The homeserver starts before Mattermost does, so its first
+  delivery fails. Tuwunel then waits up to five minutes before trying again, and it
+  remembers that Mattermost's name did not resolve. The test server's configuration
+  shortens the wait and turns off the DNS cache. This can happen on a real server
+  too, for example when Docker Compose starts Tuwunel first: if `/matrix doctor`
+  says the homeserver cannot reach the plugin, restart Tuwunel once Mattermost is
+  up. Events that waited are then delivered.
 - **Moderation test** waited on a sync that matched at once; it now waits on the
   account's membership.
+
+Fixed in the bridge because Tuwunel's timing showed it: a message posted in a new
+channel while its room was still being created was lost. It now waits for the room.
 
 Skipped, with the reason:
 
 | Test | Reason |
 |---|---|
 | `TestPresenceFromMatrix` | Tuwunel does not push presence to appservices (only typing and read receipts), so Matrix presence cannot reach Mattermost. A Tuwunel limit. |
-| `TestBackfillStructure` | The room's initial name arrives after `/matrix backfill structure` and renames the channel back, so the test's ordering does not hold. The bridge's own rename succeeds. |
-| `TestArchivingAChannelTellsTheRoom`, and the archive probe in `TestCapabilityGaps` | The bridge's leave call succeeds but the bot's membership does not show `leave` within the wait. The cause is not confirmed. |
-| `TestRoomKeyChangesWhenAMemberLeaves` | The room key changed although nobody left. The encryption library starts a new key on any membership event that does not say what it replaced; the likely cause is that Tuwunel's events lack that field. Not confirmed. The extra key is harmless, but the "unchanged" check fails. |
 
-This is a compatibility check, not a support statement: encryption in
-particular is only tested against Synapse (it needs MSC3202 and related
-options, see [ENCRYPTION.md](ENCRYPTION.md)).
+Encrypted rooms work on Tuwunel in these tests, key backup and history import
+included. Calls through Element Call and mirror mode with shared login are only
+tested against Synapse.
 
 ## Mattermost versions
 

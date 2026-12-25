@@ -138,9 +138,18 @@ func findManifest() (*model.Manifest, error) {
 		manifest.Version = strings.TrimPrefix(version, "v")
 	}
 
-	// If no release notes specified, generate one from the latest tag, if present.
-	if manifest.ReleaseNotesURL == "" && BuildTagLatest != "" {
-		manifest.ReleaseNotesURL = manifest.HomepageURL + "releases/tag/" + BuildTagLatest
+	// If no release notes specified, point at the release being built, or else at the latest one.
+	if manifest.ReleaseNotesURL == "" {
+		tag := BuildTagLatest
+		for _, t := range strings.Fields(BuildTagCurrent) {
+			if strings.HasPrefix(t, "v") {
+				tag = t
+				break
+			}
+		}
+		if tag != "" {
+			manifest.ReleaseNotesURL = strings.TrimSuffix(manifest.HomepageURL, "/") + "/releases/tag/" + tag
+		}
 	}
 
 	return &manifest, nil

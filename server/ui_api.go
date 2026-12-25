@@ -230,12 +230,12 @@ func (p *Plugin) handleUICall(w http.ResponseWriter, r *http.Request) {
 		Title string `json:"title"`
 	}
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
-	joinURL, err := p.StartCall(userID, channelID, strings.TrimSpace(body.Title))
+	joinURL, note, err := p.StartCall(userID, channelID, strings.TrimSpace(body.Title))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"join_url": joinURL})
+	writeJSON(w, http.StatusOK, map[string]string{"join_url": joinURL, "note": note})
 }
 
 func contextWithUser(r *http.Request, userID string) context.Context {

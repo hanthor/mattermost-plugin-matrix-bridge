@@ -19,7 +19,7 @@ fi
 cd "$(dirname "$0")"
 
 # Drive a browser, and have their own jobs.
-separate='^(TestMain|TestMattermostUI|TestWalkthrough|TestWalkthroughMirror)$'
+separate='^(TestMain|TestMattermostUI|TestElementCall|TestWalkthrough|TestWalkthroughMirror)$'
 
 list() {
   local part=${1:-1/1}

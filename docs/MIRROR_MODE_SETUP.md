@@ -649,4 +649,4 @@ docker compose start synapse
 - [Matrix Spec](https://spec.matrix.org/)
 - [Element Documentation](https://element.io/user-guide)
 - [Federation Setup](https://matrix-org.github.io/synapse/latest/federate.html)
-- [Matrix Bridge Plugin Repository](https://github.com/mattermost/mattermost-plugin-matrix-bridge)
+- [Matrix Bridge Plugin Repository](https://github.com/hanthor/mattermost-plugin-matrix-bridge)

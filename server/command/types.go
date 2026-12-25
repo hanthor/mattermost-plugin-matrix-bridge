@@ -172,7 +172,7 @@ type PluginAccessor interface {
 
 	// StartCall starts a call in the channel that both Mattermost and Matrix
 	// users can join, and returns its join address.
-	StartCall(mattermostUserID, channelID, title string) (string, error)
+	StartCall(mattermostUserID, channelID, title string) (joinURL, note string, err error)
 
 	// EncryptionSupported reports whether the bridge can read and send into
 	// end-to-end encrypted rooms (it is set up for it and running).

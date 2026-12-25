@@ -48,4 +48,4 @@ walkthrough: dist
 .PHONY: ui-tests
 ui-tests: dist
 	cd e2e/walkthrough && npm install --no-audit --no-fund
-	cd e2e && E2E_UI=1 COMPLEMENT_BASE_IMAGE=$(COMPLEMENT_BASE_IMAGE) $(GO) test -count=1 -v -timeout 40m -run '^TestMattermostUI$$' .
+	cd e2e && E2E_UI=1 COMPLEMENT_BASE_IMAGE=$(COMPLEMENT_BASE_IMAGE) $(GO) test -count=1 -v -timeout 40m -run '^(TestMattermostUI|TestElementCall)$$' .

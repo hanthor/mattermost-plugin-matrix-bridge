@@ -1,7 +1,7 @@
 # Complement-ready Tuwunel: Debian with a shell and openssl, the prebuilt
 # Tuwunel binary, and Tuwunel's own Complement configuration.
-# Pinned by digest; bump it on purpose.
-ARG TUWUNEL_IMAGE=ghcr.io/matrix-construct/tuwunel@sha256:3dde1e9b3503c68218f95415ec3ebff522bd945065ba76019d408543540d1730
+# Pinned by digest (v2.1.1); bump it on purpose.
+ARG TUWUNEL_IMAGE=ghcr.io/matrix-construct/tuwunel@sha256:9f6c4e472b63fb0be4c81ad346c32cd596adc9a4370e7b455a7d4c481d869c42
 FROM ${TUWUNEL_IMAGE} AS tuwunel
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends bash openssl ca-certificates curl \

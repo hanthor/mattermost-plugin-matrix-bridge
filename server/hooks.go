@@ -54,7 +54,14 @@ func (p *Plugin) ReactionHasBeenRemoved(_ *plugin.Context, reaction *model.React
 // queueReaction batches a reaction for asynchronous sync. When the batcher is
 // not initialised (for example before activation or in unit tests) the
 // reaction is synced immediately so no event is dropped.
+//
+// Reactions wait a moment before they are sent. One made in a channel that has no
+// room must not wait: if the channel is mapped meanwhile it would be sent as new,
+// ahead of a history import that gives it its real time.
 func (p *Plugin) queueReaction(reaction *model.Reaction, channelID string) {
+	if !p.isChannelMapped(channelID) && !p.newRoomPosts.active(channelID) {
+		return
+	}
 	if p.reactionBatcher == nil {
 		if err := p.mattermostToMatrixBridge.SyncReactionToMatrix(reaction, channelID); err != nil {
 			p.logger.LogError("Failed to sync reaction to Matrix", "error", err, "post_id", reaction.PostId, "user_id", reaction.UserId)

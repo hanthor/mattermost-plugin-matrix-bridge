@@ -379,8 +379,15 @@ func (h *Harness) CreateMappedRoomWith(owner *client.CSAPI, channelID string, fi
 	}
 	roomID := owner.MustCreateRoom(h.t, req)
 	h.MapChannelToRoom(channelID, roomID)
+	h.WaitForBridgeBot(owner, roomID)
+	return roomID
+}
+
+// WaitForBridgeBot waits until the bridge bot is in the room.
+func (h *Harness) WaitForBridgeBot(member *client.CSAPI, roomID string) {
+	h.t.Helper()
 	joined := TryFor(bridgeTimeout, func() bool {
-		res := owner.Do(h.t, "GET", []string{"_matrix", "client", "v3", "rooms", roomID, "state", "m.room.member", h.BridgeBotUserID()})
+		res := member.Do(h.t, "GET", []string{"_matrix", "client", "v3", "rooms", roomID, "state", "m.room.member", h.BridgeBotUserID()})
 		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != 200 {
 			return false
@@ -391,7 +398,6 @@ func (h *Harness) CreateMappedRoomWith(owner *client.CSAPI, channelID string, fi
 		h.t.Fatalf("bridge bot %s did not join room %s after /matrix map; members as seen by the bot: %s",
 			h.BridgeBotUserID(), roomID, h.JoinedMembers(roomID))
 	}
-	return roomID
 }
 
 // GrantBridgePower gives the bridge bot a power level in a room the owner

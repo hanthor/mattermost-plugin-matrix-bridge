@@ -558,16 +558,16 @@ both sides (see the Calls setting in the plugin configuration):
   the channel as a card with the participants, the duration and a **Join in
   Element** button.
 - A recording or transcript the Calls plugin posts after a call is carried to the
-  room as a file, in the thread of the call's announcement. This is unit-tested
-  only and not listed as supported until it is verified against a running Calls
-  plugin (see CAPABILITIES.md).
+  room as a file, in the thread of the call's announcement.
 
 With **Calls** set to *Presence and Element Call* and an **Element Call URL**
 configured, `/matrix call [title]` starts a call that both sides can join: the
 bridge adds a widget to the room, announces the call there, and posts a card in
-the channel with the same join address. Only one call runs per room at a time;
-asking again returns the running one. The URL may contain `{room_id}`,
-`{room_name}`, `{display_name}` and `{user_id}`.
+the channel with a **Join the call** button that carries your name. Only one call
+runs per room at a time; asking again returns the running one. If some people
+cannot join, because the room is private or lets only moderators join calls, the
+answer says so. [Setting up calls](CALLS_AND_MIRROR_MODE.md#setting-up-calls-both-sides-can-join)
+explains what you need to run.
 
 ## `/matrix history`
 

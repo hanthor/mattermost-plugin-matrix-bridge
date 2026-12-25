@@ -3,6 +3,9 @@ on:
   push:
     branches:
       - master
+    # Merging this workflow's own pull request must not open the next one.
+    paths-ignore:
+      - 'docs/walkthrough/**'
   pull_request:
     paths:
       - 'e2e/walkthrough/**'
