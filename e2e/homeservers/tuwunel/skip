@@ -1,0 +1,1 @@
+^(TestArchivingAChannelTellsTheRoom|TestBackfillStructure|TestPresenceFromMatrix|TestRoomKeyChangesWhenAMemberLeaves)$|^TestCapabilityGaps$/^archiving_the_channel_tombstones_the_room$

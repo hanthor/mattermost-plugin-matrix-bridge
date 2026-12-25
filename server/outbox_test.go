@@ -78,7 +78,7 @@ func TestAChangeThatNeverGetsThroughIsSetAsideAndCanBeRetried(t *testing.T) {
 	post := oldPost("p1", "mm-ada", "never delivered", 0)
 	p, hs := outboxFixture(t, post)
 	hs.setDown(true)
-	job := outboxJob{key: p.nextOutboxKey("p1"), entry: outboxEntry{
+	job := outboxJob{key: p.nextOutboxKey(time.Now().UnixMilli(), "p1"), entry: outboxEntry{
 		Op: outboxOpPost, Post: post, ChannelID: historyChannel,
 		Created: time.Now().Add(-48 * time.Hour).Unix(), Attempts: 9,
 	}}

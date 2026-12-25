@@ -3,6 +3,8 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -241,4 +243,50 @@ func linkAccounts(t *testing.T, h *Harness, matrixUser *client.CSAPI, mattermost
 	WaitForMatrixEvent(t, matrixUser, dm, func(ev gjson.Result) bool {
 		return ev.Get("sender").Str == h.BridgeBotUserID() && strings.Contains(ev.Get("content.body").Str, "Linked to Mattermost user")
 	})
+}
+
+// withJSON is client.WithJSONBody under a shorter name.
+func withJSON(t *testing.T, body map[string]any) client.RequestOpt {
+	t.Helper()
+	return client.WithJSONBody(t, body)
+}
+
+// roomTexts pages through a whole room and returns the bodies of its text
+// messages, oldest first.
+func roomTexts(t *testing.T, cs *client.CSAPI, roomID string) []string {
+	t.Helper()
+	var out []string
+	from := ""
+	for {
+		q := url.Values{"dir": {"b"}, "limit": {"100"}}
+		if from != "" {
+			q.Set("from", from)
+		}
+		body := client.ParseJSON(t, cs.MustDo(t, http.MethodGet, []string{"_matrix", "client", "v3", "rooms", roomID, "messages"}, client.WithQueries(q)))
+		chunk := gjson.GetBytes(body, "chunk").Array()
+		for _, ev := range chunk {
+			if ev.Get("type").Str == "m.room.message" {
+				out = append([]string{ev.Get("content.body").Str}, out...)
+			}
+		}
+		next := gjson.GetBytes(body, "end").Str
+		if next == "" || next == from || len(chunk) == 0 {
+			return out
+		}
+		from = next
+	}
+}
+
+// DownloadFile fetches a file of a post that just arrived. Mattermost saves the
+// post first and ties its files to the channel right after, and refuses the
+// download in between, so this waits until the file is available.
+func DownloadFile(t *testing.T, cl *model.Client4, fileID string) []byte {
+	t.Helper()
+	var data []byte
+	WaitFor(t, bridgeTimeout, "the file to be available", func() bool {
+		var err error
+		data, _, err = cl.GetFile(context.Background(), fileID)
+		return err == nil
+	})
+	return data
 }

@@ -161,6 +161,7 @@ make dist          # build server, webapp and the plugin bundle
 make test          # Go and webapp unit tests
 make check-style   # golangci-lint and eslint
 make e2e           # Complement end-to-end suite (Docker required)
+make e2e-shard SHARD=2/4   # one part of it, as CI runs it
 make walkthrough   # regenerate the docs/WALKTHROUGH.md screenshots in a browser
 ./scripts/local-setup.sh   # Mattermost + Synapse + Element with the plugin installed
 ```

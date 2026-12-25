@@ -106,8 +106,7 @@ func TestEncryptedRoomsAreBridged(t *testing.T) {
 		info, _, err := h.Admin.GetFileInfo(ctx, post.FileIds[0])
 		require.NoError(t, err)
 		assert.Equal(t, "report.txt", info.Name)
-		data, _, err := h.Admin.GetFile(ctx, post.FileIds[0])
-		require.NoError(t, err)
+		data := DownloadFile(t, h.Admin, post.FileIds[0])
 		assert.Equal(t, "report from an encrypted client", string(data))
 	})
 
@@ -142,7 +141,7 @@ func TestEncryptedRoomsAreBridged(t *testing.T) {
 			"m.relates_to": map[string]any{"rel_type": "m.annotation", "event_id": string(original), "key": "👍"},
 		})
 		WaitFor(t, bridgeTimeout, "the reaction", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, post.Id)
+			reactions, err := h.Mattermost.Reactions(t, post.Id)
 			return err == nil && len(reactions) == 1
 		})
 

@@ -254,7 +254,7 @@ func (suite *MatrixSyncTestSuite) TestThreadedMessage() {
 	}
 
 	// Mock getting parent post for threading
-	api.On("GetPost", parentPost.Id).Return(parentPost, nil)
+	returnPost(api, parentPost)
 
 	// Mock the parent post having Matrix event ID property
 	parentPost.Props = map[string]any{
@@ -383,7 +383,7 @@ func (suite *MatrixSyncTestSuite) TestReactionSync() {
 
 	// Mock API for reaction
 	api := suite.plugin.API.(*plugintest.API)
-	api.On("GetPost", post.Id).Return(post, nil)
+	returnPost(api, post)
 
 	// Create reaction
 	reaction := &model.Reaction{

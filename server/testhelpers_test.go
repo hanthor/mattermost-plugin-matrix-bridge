@@ -170,6 +170,8 @@ func setupBasicMocks(api *plugintest.API, testUserID string) {
 	// Mock profile image for ghost user creation
 	api.On("GetProfileImage", testUserID).Return([]byte("fake-image-data"), nil)
 
+	allowAnyGetPost(api)
+
 	// Post update mock - return the updated post with current timestamp
 	api.On("UpdatePost", mock.AnythingOfType("*model.Post")).Return(func(post *model.Post) *model.Post {
 		// Simulate what Mattermost does - update the UpdateAt timestamp
@@ -413,4 +415,17 @@ func TestMain(m *testing.M) {
 	matrixtest.CleanupAllContainers()
 
 	os.Exit(code)
+}
+
+// allowAnyGetPost answers GetPost with a bare post. Call it after the test's own
+// GetPost expectations: the first match wins.
+func allowAnyGetPost(api *plugintest.API) {
+	api.On("GetPost", mock.Anything).Return(func(id string) *model.Post { return &model.Post{Id: id} }, nil).Maybe()
+}
+
+// returnPost makes GetPost answer with this post, ahead of allowAnyGetPost.
+func returnPost(api *plugintest.API, post *model.Post) {
+	api.On("GetPost", post.Id).Return(post, nil)
+	last := len(api.ExpectedCalls) - 1
+	api.ExpectedCalls = append([]*mock.Call{api.ExpectedCalls[last]}, api.ExpectedCalls[:last]...)
 }

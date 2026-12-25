@@ -63,7 +63,7 @@ func TestMatrixHistoryImport(t *testing.T) {
 		assert.Less(t, post.CreateAt, before.Add(3*time.Second).UnixMilli(), "the post keeps the time it was written in Matrix")
 		WaitForPostWithMessage(t, h.Admin, channel.Id, "a second message")
 		WaitFor(t, bridgeTimeout, "the reaction", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, post.Id)
+			reactions, err := h.Mattermost.Reactions(t, post.Id)
 			return err == nil && len(reactions) == 1
 		})
 		capabilities.Verify(t, "history.import.in", true)

@@ -159,13 +159,14 @@ Join by room ID:
 1. Bridge bot joins the Matrix room
 2. Your ghost user joins the room (for immediate messaging)
 3. If `create_channel=true`:
-   - Creates a new Mattermost channel (named after the room)
+   - Creates a new Mattermost channel (named after the alias, or the room's name; a number is added when the name is taken)
    - Maps the channel to the Matrix room
    - Adds you to the new channel
 
 **Requirements:**
 - The Matrix room must be **public**, OR
 - The bridge bot must be **invited** to private rooms first
+- With `create_channel=true`, the room must not be bridged to another channel yet (the same goes for `/matrix map`): run `/matrix unmap` there first
 
 **Use Cases:**
 - Join public Matrix communities
@@ -317,14 +318,12 @@ Map without @ prefix:
 ```
 
 **What happens:**
-1. Validates the Matrix user ID format
-2. Gets the Mattermost user by username
-3. Creates mapping: `mattermostUserID` → `matrixUserID`
-4. Creates reverse mapping: `matrixUserID` → `mattermostUserID`
-5. Future messages from this Mattermost user will appear from the specified Matrix account
+1. Connects the two accounts, as if the person had used `/matrix link` themselves
+2. What the person writes in Matrix posts as them in Mattermost
+3. What they write in Mattermost is sent from that Matrix account when the homeserver lets the bridge act for it, which needs a registration that covers the account. Otherwise it still comes from their stand-in until they send the bridge bot `!mattermost login <access_token>`; the reply says which
 
 **Requirements:**
-- Must be system admin or have appropriate permissions
+- Must be a system administrator
 - Matrix user ID must be in valid format: `@user:server.com`
 - Mattermost user must exist
 

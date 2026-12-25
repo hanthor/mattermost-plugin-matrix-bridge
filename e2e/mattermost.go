@@ -2,9 +2,12 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,7 @@ import (
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
+	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/network"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -43,6 +47,7 @@ type MattermostServer struct {
 	InternalURL string
 
 	pg testcontainers.Container
+	mm testcontainers.Container
 }
 
 // ExecSQL runs a statement against Mattermost's database, for set-up the API
@@ -59,16 +64,11 @@ func (m *MattermostServer) ExecSQL(t *testing.T, statement string) {
 // plugin stored in the key-value table.
 func (m *MattermostServer) QuerySQL(t *testing.T, query string) string {
 	t.Helper()
-	code, out, err := m.pg.Exec(context.Background(), []string{"psql", "-U", "mmuser", "-d", "mattermost", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", query})
+	code, out, err := m.pg.Exec(context.Background(), []string{"psql", "-U", "mmuser", "-d", "mattermost", "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", query}, tcexec.Multiplexed())
 	require.NoError(t, err, "run SQL")
 	data, _ := io.ReadAll(out)
 	require.Zero(t, code, "SQL failed: %s", data)
-	// The stream carries a small header before the text.
-	text := string(data)
-	if i := strings.LastIndex(strings.TrimSpace(text), "\n"); i >= 0 {
-		text = text[i+1:]
-	}
-	return strings.TrimSpace(strings.Trim(text, "\x00\x01\x02\x03\x04\x05\x06\x07\x08"))
+	return strings.TrimSpace(string(data))
 }
 
 // BridgeConfig is the plugin configuration applied after installation.
@@ -95,6 +95,9 @@ type BridgeConfig struct {
 	// MASURL is the Matrix Authentication Service address; the SSO token
 	// route is only served when it is set.
 	MASURL string
+	// MASAdminID, MASAdminSecret and MASProviderID let the bridge make accounts
+	// in MAS and tell it who owns them.
+	MASAdminID, MASAdminSecret, MASProviderID string
 }
 
 // StartMattermost starts Postgres and Mattermost on the given network.
@@ -133,6 +136,7 @@ func StartMattermost(t *testing.T, ctx context.Context, opts MattermostOptions) 
 		"MM_SERVICESETTINGS_ENABLEDEVELOPER":            "true",
 		"MM_SERVICESETTINGS_ENABLETESTING":              "true",
 		"MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS":     "true",
+		"MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION":   "true",
 		"MM_SERVICESETTINGS_ALLOWCORSFROM":              "*",
 		"MM_SERVICESETTINGS_ENABLEONBOARDINGFLOW":       "false",
 		"MM_TEAMSETTINGS_ENABLEOPENSERVER":              "true",
@@ -143,7 +147,6 @@ func StartMattermost(t *testing.T, ctx context.Context, opts MattermostOptions) 
 		"MM_LOGSETTINGS_CONSOLELEVEL":                   "INFO",
 		"MM_LOGSETTINGS_ENABLEFILE":                     "false",
 		"MM_EMAILSETTINGS_REQUIREEMAILVERIFICATION":     "false",
-		"MM_EMAILSETTINGS_SENDEMAILNOTIFICATIONS":       "false",
 		"MM_FILESETTINGS_ENABLEFILEATTACHMENTS":         "true",
 	}
 	if license := os.Getenv("E2E_MM_LICENSE"); license != "" {
@@ -181,6 +184,7 @@ func StartMattermost(t *testing.T, ctx context.Context, opts MattermostOptions) 
 		URL:         fmt.Sprintf("http://%s:%s", host, port.Port()),
 		InternalURL: fmt.Sprintf("http://%s:8065", opts.Alias),
 		pg:          pg,
+		mm:          mm,
 	}
 }
 
@@ -226,6 +230,8 @@ func (m *MattermostServer) InstallBridge(t *testing.T, ctx context.Context, admi
 	require.Equal(t, PluginID, manifest.Id)
 
 	patch := &model.Config{}
+	// Off, but not through the environment, which a test could not change.
+	patch.EmailSettings.SendEmailNotifications = model.NewPointer(false)
 	patch.LogSettings.ConsoleLevel = model.NewPointer("DEBUG")
 	patch.LogSettings.FileLevel = model.NewPointer("DEBUG")
 	patch.PluginSettings.Plugins = map[string]map[string]any{PluginID: cfg.settings()}
@@ -234,6 +240,33 @@ func (m *MattermostServer) InstallBridge(t *testing.T, ctx context.Context, admi
 
 	_, err = admin.EnablePlugin(ctx, PluginID)
 	require.NoError(t, err, "enable plugin")
+}
+
+// InstallPrepackaged installs and enables a plugin that ships inside the
+// Mattermost image, so tests run the version that goes with that server.
+func (m *MattermostServer) InstallPrepackaged(t *testing.T, admin *model.Client4, pluginID, namePart string) {
+	t.Helper()
+	ctx := context.Background()
+	inspect, err := m.mm.Inspect(ctx)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	// The image may have no shell, so copy the directory out of the container.
+	out, err := exec.Command("docker", "cp", inspect.ID+":/mattermost/prepackaged_plugins/.", dir).CombinedOutput()
+	require.NoError(t, err, "copy the prepackaged plugins: %s", out)
+	bundles, err := filepath.Glob(filepath.Join(dir, "*"+namePart+"*.tar.gz"))
+	require.NoError(t, err)
+	if len(bundles) == 0 {
+		t.Skipf("this Mattermost image does not ship %s", pluginID)
+	}
+	f, err := os.Open(bundles[0])
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	manifest, _, err := admin.UploadPluginForced(ctx, f)
+	require.NoError(t, err, "upload %s", bundles[0])
+	require.Equal(t, pluginID, manifest.Id)
+	_, err = admin.EnablePlugin(ctx, pluginID)
+	require.NoError(t, err, "enable %s", pluginID)
+	t.Logf("running %s %s", manifest.Id, manifest.Version)
 }
 
 // settings is the plugin's configuration as Mattermost stores it.
@@ -257,6 +290,9 @@ func (cfg BridgeConfig) settings() map[string]any {
 	}
 	if cfg.MASURL != "" {
 		settings["mas_url"] = cfg.MASURL
+		settings["mas_admin_client_id"] = cfg.MASAdminID
+		settings["mas_admin_client_secret"] = cfg.MASAdminSecret
+		settings["mas_upstream_provider_id"] = cfg.MASProviderID
 	}
 	return settings
 }
@@ -298,4 +334,17 @@ func dumpContainerLogs(t *testing.T, c testcontainers.Container, name string) {
 		pluginLines = pluginLines[len(pluginLines)-400:]
 	}
 	t.Logf("=== %s plugin logs (last %d lines) ===\n%s", name, len(pluginLines), strings.Join(pluginLines, "\n"))
+}
+
+// Reactions reads a post's reactions from the database. Do not poll
+// GetReactions for a reaction that is about to arrive: Mattermost caches the
+// list, and a read at the moment of the save can leave "none" in the cache
+// although the reaction is stored (seen on 12.1.0 without the bridge, in about
+// one of a hundred tries).
+func (m *MattermostServer) Reactions(t *testing.T, postID string) ([]*model.Reaction, error) {
+	t.Helper()
+	raw := m.QuerySQL(t, "SELECT coalesce(json_agg(json_build_object('user_id', userid, 'emoji_name', emojiname)), '[]')::jsonb FROM reactions WHERE coalesce(deleteat, 0) = 0 AND postid = '"+postID+"'")
+	var reactions []*model.Reaction
+	err := json.Unmarshal([]byte(raw), &reactions)
+	return reactions, err
 }

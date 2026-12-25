@@ -52,18 +52,17 @@ options, see [ENCRYPTION.md](ENCRYPTION.md)).
 
 ## Mattermost versions
 
-CI runs the core sync tests (Matrix to Mattermost, Mattermost to Matrix, the
-connected-client view, moderation and the direct message opt-in) on:
+CI runs the full suite on each of these:
 
 | Server | Why |
 |---|---|
+| 12.1.0 Enterprise image, no license | The current release. |
 | 10.7.1 Enterprise image, no license | The oldest server the plugin declares (`min_server_version` in `plugin.json`). |
 | 12.1.0 Team Edition image | No enterprise code at all. |
 
-The full suite runs on the pinned 12.1.0 Enterprise image. Shared Channels needs
-a license and is only exercised when `E2E_MM_LICENSE` is set.
+Shared Channels needs a license and is only exercised when `E2E_MM_LICENSE` is
+set.
 
 ## Not covered
 
 - Dendrite and other homeservers.
-- The full suite on the older server and on Team Edition (only the core tests above).

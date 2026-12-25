@@ -73,7 +73,7 @@ func TestFederation(t *testing.T) {
 			"m.relates_to": map[string]interface{}{"rel_type": "m.annotation", "event_id": eventID, "key": "👍"},
 		}})
 		WaitFor(t, bridgeTimeout, "the reaction", func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, post.Id)
+			reactions, err := h.Mattermost.Reactions(t, post.Id)
 			return err == nil && len(reactions) == 1
 		})
 	})

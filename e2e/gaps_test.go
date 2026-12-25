@@ -142,7 +142,7 @@ func TestCapabilityGaps(t *testing.T) {
 		// Real support means a custom emoji exists for the image and the
 		// reaction uses it; a reaction with a placeholder name does not count.
 		works := TryFor(probeTimeout, func() bool {
-			reactions, _, err := h.Admin.GetReactions(ctx, seedPost.Id)
+			reactions, err := h.Mattermost.Reactions(t, seedPost.Id)
 			if err != nil {
 				return false
 			}

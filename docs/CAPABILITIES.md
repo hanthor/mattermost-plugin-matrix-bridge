@@ -26,7 +26,9 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | @room ↔ @channel | Matrix → Mattermost | ✅ | A Matrix room mention (m.mentions.room, or the text @room) becomes @channel in the Mattermost post. |
 | Pinned messages | Mattermost → Matrix | ✅ | Pinning or unpinning a post updates the room's m.room.pinned_events with the events of the pinned posts that were synced. In a room mapped with /matrix map the bot needs moderator rights (power level 50) to set it. |
 | Pinned messages | Matrix → Mattermost | ✅ | Pinning an event in Matrix pins its post and unpinning unpins it; only events that have a post are affected. |
-| Integration posts (webhooks, bots) keep their content | Mattermost → Matrix | 🟡 | The text of Slack-style attachments (pretext, title and link, text, fields, image link, footer) is sent as the message, and an overridden sender name is written as a bold prefix and also sent as a per-message profile (MSC4144) for clients that show it. /matrix history copies what bots posted when the Import bot and integration posts setting is on (unit-tested). An attachment's image stays a link: the bridge does not download addresses chosen by an integration (docs/ARCHITECTURE.md, Integration images stay links). Not yet: the integration's icon in Matrix. |
+| Actions (/me) | Mattermost → Matrix | ✅ | /me becomes an m.emote. |
+| Actions (/me) | Matrix → Mattermost | ✅ | An m.emote becomes a /me post. |
+| Integration posts (webhooks, bots) keep their content | Mattermost → Matrix | 🟡 | The text of Slack-style attachments (pretext, title and link, text, fields, image link, footer) is sent as the message, and an overridden sender name is written as a bold prefix and also sent as a per-message profile (MSC4144) for clients that show it. /matrix history copies what bots posted when the Import bot and integration posts setting is on. An attachment's image stays a link: the bridge does not download addresses chosen by an integration (docs/ARCHITECTURE.md, Integration images stay links). Not yet: the integration's icon in Matrix. |
 | Long Mattermost posts fit a Matrix event | Mattermost → Matrix | ✅ | A post whose text and HTML copy would exceed Matrix's event size loses the HTML copy first, then is cut and marked. Ordinary long posts (up to Mattermost's 16,383 characters) arrive whole. |
 | Long Matrix messages are split into several posts | Matrix → Mattermost | ✅ | A Matrix message longer than Mattermost's 16,383 characters becomes consecutive posts, cut at paragraph breaks and marked as continued; an edit that is too long is cut with a marker instead of failing. Edits and reactions refer to the first post. |
 | Mattermost permalinks and ~channel mentions work in Matrix | Mattermost → Matrix | ✅ | A permalink to a bridged post becomes a link to its Matrix event (Element Web when its address is set, otherwise matrix.to), and ~channel becomes a link to the channel's room. Links to posts and channels that are not bridged are left as they are. History import applies the same rewriting, so old permalinks keep working after a cut-over. |
@@ -46,7 +48,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Capability | Direction | Status | Notes |
 |---|---|---|---|
 | Files, images, audio, video | Mattermost → Matrix | ✅ | One m.file/m.image/m.audio/m.video event per attachment. |
-| Files, images, audio, video | Matrix → Mattermost | ✅ | Downloaded through authenticated media endpoints. |
+| Files, images, audio, video | Matrix → Mattermost | ✅ | Downloaded through authenticated media endpoints. A caption becomes the post's text. |
 | Stickers (m.sticker) | Matrix → Mattermost | ✅ | A sticker is posted as an image attachment. |
 | Location (m.location) | Matrix → Mattermost | ✅ | A location is posted as a link to OpenStreetMap with the shared label. |
 | Polls (MSC3381) | Matrix → Mattermost | ✅ | A poll is posted as its question and numbered options with a running tally (hidden until the end for an undisclosed poll). Votes, changed votes and the end of the poll in Matrix update the post. |
@@ -90,7 +92,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Call shown as a card in the channel (participants, duration, join button) | Matrix → Mattermost | ✅ | m.rtc.member and org.matrix.msc3401.call.member state become a custom_matrix_call post that is updated as people join and leave. |
 | One call both sides can join | Mattermost → Matrix | 🟡 | /matrix call adds a widget to the room and posts a card with the configured Element Call URL. The bridge does not verify the call service itself; docs/CALLS_AND_MIRROR_MODE.md has a manual checklist for a real deployment (the test environment cannot run the media server). |
 | Audio and video relayed between Mattermost Calls and MatrixRTC | Mattermost → Matrix | ❌ | Both sides run their own media servers and signalling; a relay would be a full WebRTC endpoint on each side. Not planned. |
-| Call recordings and transcripts | Mattermost → Matrix | ❌ | Not claimed: no end-to-end test can verify it (the stack does not run the Mattermost Calls plugin). The bridge does carry a recording or transcript the Calls plugin posts (custom_calls_recording, custom_calls_transcription, file attached) to the room with a caption, in the thread of the call's announcement; that is unit-tested against the post format in the plugin's source, and becomes Supported once someone verifies it against a running Calls plugin. |
+| Call recordings and transcripts | Mattermost → Matrix | ❌ | Not claimed: no end-to-end test can verify it (the suite runs the real Calls plugin, but recording needs a license and the calls-offloader service). The bridge does carry a recording or transcript the Calls plugin posts (custom_calls_recording, custom_calls_transcription, file attached) to the room with a caption, in the thread of the call's announcement; that is unit-tested against the post format in the plugin's source, and becomes Supported once someone verifies it against a running Calls plugin. |
 
 ## Mirror mode
 
@@ -103,7 +105,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 | Shared login with Mattermost as the identity provider | Matrix → Mattermost | ✅ | Mattermost is an OAuth 2.0 provider, not OpenID Connect, so MAS is configured without discovery and reads the person from /api/v4/users/me (docs/MAS_SETUP.md). Tested against a real Mattermost and MAS. |
 | Ghosts to mirror accounts migration | Mattermost → Matrix | ✅ | /matrix migrate ghosts-to-mirror (dry run first, then confirm) creates each mirror account, moves the room memberships, retires the ghost and switches the mode; it can be repeated after a failure. Covered by unit tests against a fake homeserver. |
 | Cut-over mode | Mattermost → Matrix | ✅ | Freezes accounts and rooms: nothing new is created, everything that exists keeps syncing. |
-| Telling people their Matrix ID, bringing over direct messages and favourites | Mattermost → Matrix | ✅ | /matrix welcome (preview, then confirm) sends everyone with an unclaimed mirror account a direct message from the bridge with their Matrix ID and how to claim it, and brings their bridged direct-message rooms (m.direct) and favourite channels (m.favourite) into the Matrix account. It is safe to repeat and never messages a person twice; claimed accounts are left alone. With the Email people their Matrix ID setting on, the same news is also emailed (unit-tested; the e2e stack has no mail server). Not done: a login banner, which Mattermost has no per-person way to show. |
+| Telling people their Matrix ID, bringing over direct messages and favourites | Mattermost → Matrix | ✅ | /matrix welcome (preview, then confirm) sends everyone with an unclaimed mirror account a direct message from the bridge with their Matrix ID and how to claim it, and brings their bridged direct-message rooms (m.direct) and favourite channels (m.favourite) into the Matrix account. It is safe to repeat and never messages a person twice; claimed accounts are left alone. With the Email people their Matrix ID setting on, the same news is also emailed (tested with a real mail server). Not done: a login banner, which Mattermost has no per-person way to show. |
 | Linking a native account retires the mirror account | Mattermost → Matrix | ✅ | When a person enables double puppeting with a native Matrix account, their mirror account leaves the bridged rooms, the native account is invited, and the old name stays reserved. A claimed mirror account is not made to leave. |
 | Team cut-over: read-only channels, pinned link, report, archive | Mattermost → Matrix | ✅ | /matrix migrate-team report | readonly | writable | archive (each changing step needs confirm). Read-only channels still receive what arrives from Matrix; the report compares members and messages not yet in each room. |
 
@@ -125,7 +127,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 
 | Capability | Direction | Status | Notes |
 |---|---|---|---|
-| Join and leave | Mattermost → Matrix | ✅ |  |
+| Join and leave | Mattermost → Matrix | ✅ | Leaving the team, or being removed from it, takes the person out of the rooms of all its channels. |
 | Join and leave | Matrix → Mattermost | ✅ |  |
 | Channel admin ↔ power levels | Mattermost → Matrix | ✅ | Channel admins get power level 50 (moderator) in the room, and lose it when they stop being admins. Checked every 15 minutes, on /matrix repair, and every few seconds when real-time events are on. The bridge bot needs power level 100 in the room to change power levels, which rooms it creates give it. |
 | Power levels ↔ channel admin | Matrix → Mattermost | ✅ | A Matrix person at power level 50 or more becomes a channel admin, and one below it an ordinary member. Applies to people on Matrix and linked accounts, not to accounts the bridge runs for Mattermost people. |
@@ -201,7 +203,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 
 ## Totals
 
-- ✅ supported: 108
+- ✅ supported: 110
 - 🟡 partial: 3
 - ❌ gap: 2
 - — n/a: 0

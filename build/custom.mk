@@ -1,7 +1,7 @@
 # Include custom targets and environment variables here
 
 # Tests that fail on Tuwunel for reasons that are not bridge bugs (docs/HOMESERVERS.md).
-TUWUNEL_SKIP ?= ^(TestArchivingAChannelTellsTheRoom|TestBackfillStructure|TestPresenceFromMatrix|TestRoomKeyChangesWhenAMemberLeaves)$$|^TestCapabilityGaps$$/^archiving_the_channel_tombstones_the_room$$
+TUWUNEL_SKIP ?= $(shell cat e2e/homeservers/tuwunel/skip)
 
 # Complement-compatible homeserver image used by the end-to-end suite.
 COMPLEMENT_BASE_IMAGE ?= ghcr.io/element-hq/synapse/complement-synapse:develop
@@ -10,6 +10,12 @@ COMPLEMENT_BASE_IMAGE ?= ghcr.io/element-hq/synapse/complement-synapse:develop
 .PHONY: e2e
 e2e: dist
 	cd e2e && COMPLEMENT_BASE_IMAGE=$(COMPLEMENT_BASE_IMAGE) $(GO) test -count=1 -v -timeout 60m ./... $(E2E_TEST_FLAGS)
+
+## Runs one part of the end-to-end suite, for example make e2e-shard SHARD=2/4.
+SHARD ?= 1/1
+.PHONY: e2e-shard
+e2e-shard: dist
+	COMPLEMENT_BASE_IMAGE=$(COMPLEMENT_BASE_IMAGE) e2e/shard.sh run $(SHARD)
 
 ## Builds a Complement image of Tuwunel (see docs/HOMESERVERS.md).
 .PHONY: e2e-tuwunel-image

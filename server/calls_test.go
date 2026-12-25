@@ -416,6 +416,7 @@ func TestCallRecordingIsRelayedInTheCallsThread(t *testing.T) {
 	api.On("GetPost", "call1").Return(start, nil).Maybe()
 	api.On("GetProfileImage", mock.Anything).Return(nil, &model.AppError{Message: "none"}).Maybe()
 	api.On("UpdatePost", mock.Anything).Return(func(post *model.Post) *model.Post { return post }, nil).Maybe()
+	allowAnyGetPost(api)
 
 	for _, tc := range []struct {
 		name, postType, want string

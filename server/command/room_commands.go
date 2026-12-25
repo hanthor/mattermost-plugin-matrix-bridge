@@ -3,6 +3,7 @@ package command
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -149,25 +150,24 @@ func (c *Handler) executeMapUserCommand(args *model.CommandArgs, username, matri
 		}
 	}
 
-	// 4. Map the user ID in the KVStore
-	// Key: ghost_user_<mmUserID> -> Value: <matrixUserID>
-	// This overrides the ghost user lookup to point to a real Matrix user
-	key := kvstore.BuildGhostUserKey(user.Id)
-	if err := c.kvstore.Set(key, []byte(matrixUserID)); err != nil {
-		c.client.Log.Error("Failed to save user mapping", "error", err, "user_id", user.Id, "matrix_user_id", matrixUserID)
+	// 4. Connect the accounts
+	sendsAs, err := c.plugin.MapUser(user.Id, matrixUserID)
+	if err != nil {
+		c.client.Log.Error("Failed to map user", "error", err, "user_id", user.Id, "matrix_user_id", matrixUserID)
 		return &model.CommandResponse{
 			ResponseType: model.CommandResponseTypeEphemeral,
-			Text:         fmt.Sprintf(mapUserFailed, "Failed to save to KVStore"),
+			Text:         fmt.Sprintf(mapUserFailed, err.Error()),
 		}
 	}
-
 	c.client.Log.Info("Successfully mapped Mattermost user to Matrix user", "username", username, "user_id", user.Id, "matrix_user_id", matrixUserID)
 
-	// 5. Return success message.
-	return &model.CommandResponse{
-		ResponseType: model.CommandResponseTypeEphemeral,
-		Text:         fmt.Sprintf(mapUserSuccess, username, matrixUserID),
+	text := fmt.Sprintf(mapUserSuccess, username, matrixUserID)
+	if sendsAs {
+		text += "\n\nTheir messages now appear as this person on both sides."
+	} else {
+		text += "\n\nWhat they write in Matrix now posts as them here. The homeserver does not let the bridge write from that account, so what they write here still comes from their stand-in, until they send the bridge bot `!mattermost login <access_token>`."
 	}
+	return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}
 }
 
 // encryptedRoomRefusal explains why a room is not bridged.
@@ -206,6 +206,12 @@ func (c *Handler) executeJoinCommand(args *model.CommandArgs, roomIdentifier str
 		}
 	}
 
+	if createChannel {
+		if text := c.roomTaken(matrixClient, args.UserId, roomIdentifier, ""); text != "" {
+			return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}
+		}
+	}
+
 	c.client.Log.Info("Joining Matrix room", "room_identifier", roomIdentifier, "user_id", args.UserId, "create_channel", createChannel)
 
 	// Join the AS bot to establish bridge presence
@@ -241,30 +247,47 @@ func (c *Handler) executeJoinCommand(args *model.CommandArgs, roomIdentifier str
 
 	// If createChannel is true, create a new Mattermost channel and map it to this room
 	if createChannel {
-		// Extract room name from identifier for channel name
-		var channelName string
+		// Name the channel after the alias people know, or the room's name.
+		base := ""
 		if strings.HasPrefix(roomIdentifier, "#") {
-			// Extract local part from room alias (#name:server.com -> name)
-			parts := strings.Split(roomIdentifier[1:], ":")
-			if len(parts) > 0 {
-				channelName = parts[0]
+			base = strings.SplitN(roomIdentifier[1:], ":", 2)[0]
+		}
+		displayName := titleCase(strings.ReplaceAll(base, "-", " "))
+		if roomID, err := matrixClient.ResolveRoomAlias(roomIdentifier); err == nil {
+			if overview, err := matrixClient.GetRoomOverview(roomID); err == nil && overview.Name != "" {
+				displayName = overview.Name
+				if base == "" {
+					base = overview.Name
+				}
 			}
 		}
-
-		if channelName == "" {
-			channelName = "matrix-room"
+		channelName := ChannelNameFor(base, roomIdentifier)
+		if displayName == "" {
+			displayName = channelName
+		}
+		if runes := []rune(displayName); len(runes) > model.ChannelDisplayNameMaxRunes {
+			displayName = string(runes[:model.ChannelDisplayNameMaxRunes])
 		}
 
-		// Create the channel
-		channel := &model.Channel{
-			TeamId:      args.TeamId,
-			Type:        model.ChannelTypeOpen,
-			DisplayName: titleCase(strings.ReplaceAll(channelName, "-", " ")),
-			Name:        channelName,
-			Header:      fmt.Sprintf("Bridged to Matrix room: %s", roomIdentifier),
+		// Create the channel; a number keeps the name free of existing ones.
+		var createdChannel *model.Channel
+		var appErr *model.AppError
+		for i := 1; i <= 5; i++ {
+			name := channelName
+			if i > 1 {
+				name = fmt.Sprintf("%s-%d", channelName, i)
+			}
+			createdChannel, appErr = c.pluginAPI.CreateChannel(&model.Channel{
+				TeamId:      args.TeamId,
+				Type:        model.ChannelTypeOpen,
+				DisplayName: displayName,
+				Name:        name,
+				Header:      fmt.Sprintf("Bridged to Matrix room: %s", roomIdentifier),
+			})
+			if appErr == nil {
+				break
+			}
 		}
-
-		createdChannel, appErr := c.pluginAPI.CreateChannel(channel)
 		if appErr != nil {
 			c.client.Log.Error("Failed to create channel for Matrix room", "error", appErr, "channel_name", channelName)
 			responseText.WriteString(fmt.Sprintf("⚠️ Failed to create Mattermost channel: %s\n\n", appErr.Error()))
@@ -315,6 +338,50 @@ func (c *Handler) executeJoinCommand(args *model.CommandArgs, roomIdentifier str
 	}
 }
 
+var nonNameCharacters = regexp.MustCompile(`[^a-z0-9]+`)
+
+// ChannelNameFor makes a Mattermost channel name from a room name.
+func ChannelNameFor(roomName, roomID string) string {
+	name := strings.Trim(nonNameCharacters.ReplaceAllString(strings.ToLower(roomName), "-"), "-")
+	if name == "" {
+		name = "matrix-" + strings.Trim(nonNameCharacters.ReplaceAllString(strings.ToLower(strings.SplitN(roomID, ":", 2)[0]), "-"), "-")
+	}
+	if len(name) > 56 {
+		name = strings.Trim(name[:56], "-")
+	}
+	if len(name) < 2 {
+		name += "-room"
+	}
+	return name
+}
+
+// roomTaken explains why a room cannot be bridged to channelID: it is already
+// bridged to another channel, whose members would silently lose it. Empty when
+// the room is free. The other channel is named only to people who can read it.
+func (c *Handler) roomTaken(matrixClient *matrix.Client, userID, roomIdentifier, channelID string) string {
+	identifiers := []string{roomIdentifier}
+	if roomID, err := matrixClient.ResolveRoomAlias(roomIdentifier); err == nil && roomID != roomIdentifier {
+		identifiers = append(identifiers, roomID)
+	}
+	for _, identifier := range identifiers {
+		data, err := c.kvstore.Get(kvstore.BuildRoomMappingKey(identifier))
+		other := string(data)
+		if err != nil || other == "" || other == channelID {
+			continue
+		}
+		channel, getErr := c.client.Channel.Get(other)
+		if getErr != nil || channel == nil || channel.DeleteAt != 0 {
+			continue // a leftover of a channel that is gone
+		}
+		where := "another channel"
+		if c.pluginAPI.HasPermissionToChannel(userID, other, model.PermissionReadChannel) {
+			where = "**" + channel.DisplayName + "**"
+		}
+		return fmt.Sprintf("❌ This room is already bridged to %s. Run `/matrix unmap` there first.", where)
+	}
+	return ""
+}
+
 func (c *Handler) executeMapCommand(args *model.CommandArgs, roomIdentifier string) *model.CommandResponse {
 	// Get current Matrix client and fail fast if not configured
 	matrixClient, errResponse := c.getMatrixClientOrError()
@@ -328,6 +395,10 @@ func (c *Handler) executeMapCommand(args *model.CommandArgs, roomIdentifier stri
 			ResponseType: model.CommandResponseTypeEphemeral,
 			Text:         roomIdentifierError,
 		}
+	}
+
+	if text := c.roomTaken(matrixClient, args.UserId, roomIdentifier, args.ChannelId); text != "" {
+		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}
 	}
 
 	// Get channel info for display
