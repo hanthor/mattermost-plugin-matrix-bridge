@@ -127,6 +127,17 @@ end-to-end test.
   supported row that breaks fails the run. `docs/CAPABILITIES.md` is generated
   from the same list (`make capabilities`).
 
+`TestElementCall` (skipped unless `E2E_UI=1`; `make ui-tests` runs it)
+
+- a real call through Element Call and LiveKit, joined from the card in
+  Mattermost and from Element, with sound and picture checked both ways
+
+`TestCallRecording`
+
+- a Mattermost call recorded by Mattermost's own recorder. The test gives the
+  calls-offloader container this machine's Docker socket, because it starts the
+  recorder as a container
+
 ## Walkthrough screenshots
 
 `TestWalkthrough` (skipped unless `E2E_WALKTHROUGH=1`) additionally starts

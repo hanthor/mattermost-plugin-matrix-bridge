@@ -358,7 +358,7 @@ See the following guides:
 
 ## Support & Contributing
 
-- **Issues**: [GitHub Issues](https://github.com/mattermost/mattermost-plugin-matrix-bridge/issues)
+- **Issues**: [GitHub Issues](https://github.com/hanthor/mattermost-plugin-matrix-bridge/issues)
 - **Documentation**: [docs/](.)
 - **Development**: See [LOCAL_DEVELOPMENT.md](../LOCAL_DEVELOPMENT.md)
 
