@@ -73,6 +73,27 @@ async function expectMedia(frame) {
 
 const pages = {};
 const results = [];
+const problems = [];
+
+/** Remembers what goes wrong in a page, to explain a failed step. */
+function watch(who, page) {
+    const note = (text) => problems.push(`${who}: ${text}`.slice(0, 500));
+    page.on('pageerror', (err) => note(`page error: ${err.message}`));
+    page.on('console', (message) => message.type() === 'error' && note(`console: ${message.text()}`));
+    page.on('requestfailed', (request) => note(`no answer: ${request.url().split('?')[0]} ${request.failure()?.errorText}`));
+    page.on('response', (response) => response.status() >= 400 && note(`${response.status()}: ${response.url().split('?')[0]}`));
+    page.on('crash', () => note('the page crashed'));
+    return page;
+}
+
+/** Prints what every page shows. A log is easier to get at than a screenshot. */
+async function explain() {
+    for (const [who, page] of Object.entries(pages)) {
+        const text = await page.locator('body').innerText({timeout: 5000}).catch((err) => `(${err.message})`);
+        console.log(`${who} is at ${page.url().split('?')[0]} and shows:\n${text.slice(0, 3000)}`);
+    }
+    console.log(`Problems in the pages:\n${problems.slice(-40).join('\n') || 'none'}`);
+}
 
 /** Runs a step; later steps build on it, so the first failure ends the run. */
 async function step(name, fn) {
@@ -83,6 +104,7 @@ async function step(name, fn) {
     } catch (err) {
         results.push({name, ok: false, message: err.message});
         console.log(`FAIL ${name}: ${err.message}`);
+        await explain();
         throw err;
     } finally {
         for (const [who, page] of Object.entries(pages)) {
@@ -95,10 +117,12 @@ let failed = false;
 try {
     const {context: loginContext} = await new TestBrowser(browser).login({username: scenario.carol.username, password: scenario.carol.password});
     const storageState = await loginContext.storageState();
+    // The login helper does not say when Mattermost refuses it.
+    expect(storageState.cookies.map((cookie) => cookie.name), 'Carol is signed in to Mattermost').toContain('MMAUTHTOKEN');
     await loginContext.close();
     const carol = await browser.newContext({storageState, viewport: {width: 1280, height: 800}});
     await prepare(carol);
-    pages.mattermost = await carol.newPage();
+    pages.mattermost = watch('mattermost', await carol.newPage());
     const card = pages.mattermost.getByTestId('matrix-call-card').last();
 
     await step('the card opens Element Call with the name of whoever clicks it', async () => {
@@ -110,7 +134,7 @@ try {
         }
         const opened = carol.waitForEvent('page');
         await link.click();
-        pages.carol = await opened;
+        pages.carol = watch('carol', await opened);
         await pages.carol.getByTestId('lobby_joinCall').click({timeout: TIMEOUT});
         await expect(pages.carol.getByTestId('incall_leave')).toBeVisible({timeout: TIMEOUT});
         await expect(pages.carol.getByTestId('name_tag').first()).toContainText(scenario.carol.displayName, {timeout: TIMEOUT});
@@ -120,7 +144,7 @@ try {
     await step('a Matrix user joins the same call with the Join button in Element', async () => {
         const context = await browser.newContext({viewport: {width: 1280, height: 800}});
         await prepare(context);
-        pages.alice = await context.newPage();
+        pages.alice = watch('alice', await context.newPage());
         await populateLocalStorageWithCredentials(pages.alice, {
             homeserverBaseUrl: scenario.homeserverURL,
             userId: scenario.alice.userID,
@@ -162,6 +186,7 @@ try {
     failed = true;
     if (results.every((r) => r.ok)) {
         results.push({name: 'prepare', ok: false, message: String(err)});
+        console.log(`FAIL prepare: ${err}`);
     }
 } finally {
     writeFileSync(join(outDir, 'results.json'), JSON.stringify(results, null, 2));
