@@ -132,14 +132,15 @@ func (c *Handler) executeClaimCommand(args *model.CommandArgs) *model.CommandRes
 
 // executeCallCommand starts a call that people on both sides can join.
 func (c *Handler) executeCallCommand(args *model.CommandArgs, title string) *model.CommandResponse {
-	joinURL, err := c.plugin.StartCall(args.UserId, args.ChannelId, title)
+	joinURL, note, err := c.plugin.StartCall(args.UserId, args.ChannelId, title)
 	if err != nil {
 		return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: "❌ " + err.Error()}
 	}
-	return &model.CommandResponse{
-		ResponseType: model.CommandResponseTypeEphemeral,
-		Text:         fmt.Sprintf("📞 The call is announced in the channel and in the Matrix room. Join: %s", joinURL),
+	text := fmt.Sprintf("📞 The call is announced in the channel and in the Matrix room. Join: %s", joinURL)
+	if note != "" {
+		text += "\n\n⚠️ " + note
 	}
+	return &model.CommandResponse{ResponseType: model.CommandResponseTypeEphemeral, Text: text}
 }
 
 // executeEncryptionVerify previews, or with confirm carries out, the

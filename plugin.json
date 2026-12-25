@@ -2,8 +2,8 @@
     "id": "com.mattermost.plugin-matrix-bridge",
     "name": "Mattermost bridge for Matrix",
     "description": "This plugin provides a bridge connecting Mattermost and Matrix servers.",
-    "homepage_url": "https://github.com/mattermost/mattermost-plugin-matrix-bridge",
-    "support_url": "https://github.com/mattermost/mattermost-plugin-matrix-bridge/issues",
+    "homepage_url": "https://github.com/hanthor/mattermost-plugin-matrix-bridge",
+    "support_url": "https://github.com/hanthor/mattermost-plugin-matrix-bridge/issues",
     "icon_path": "assets/matrix-bridge.svg",
     "min_server_version": "10.7.1",
     "server": {
@@ -131,8 +131,8 @@
                 "key": "element_call_url",
                 "display_name": "Element Call URL",
                 "type": "text",
-                "help_text": "Where /matrix call sends people. May contain {room_id}, {room_name}, {display_name} and {user_id}, which are URL-escaped. Use the room address format of your Element Call deployment.",
-                "placeholder": "https://call.example.com/room?roomId={room_id}",
+                "help_text": "The address of your Element Call, for example https://call.example.com. The bridge adds the room to it. If your deployment uses another address format, write the whole address with {room_id}, {room_name}, {server_name}, {display_name} and {user_id} where they belong.",
+                "placeholder": "https://call.example.com",
                 "default": ""
             },
             {

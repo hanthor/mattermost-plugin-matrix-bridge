@@ -355,14 +355,17 @@ type callMember struct {
 
 // matrixCallRecord is the state of a call in a Matrix room.
 type matrixCallRecord struct {
-	PostID    string                `json:"post_id"`
-	ChannelID string                `json:"channel_id"`
-	RoomID    string                `json:"room_id"`
-	Title     string                `json:"title,omitempty"`
-	JoinURL   string                `json:"join_url,omitempty"`
-	StartedAt int64                 `json:"started_at"`
-	LastEvent int64                 `json:"last_event"`
-	Members   map[string]callMember `json:"members"`
+	PostID    string `json:"post_id"`
+	ChannelID string `json:"channel_id"`
+	RoomID    string `json:"room_id"`
+	Title     string `json:"title,omitempty"`
+	JoinURL   string `json:"join_url,omitempty"`
+	// JoinTemplate is the join address with {display_name} and {user_id} left
+	// in, so that each person can be given a link with their own name.
+	JoinTemplate string                `json:"join_template,omitempty"`
+	StartedAt    int64                 `json:"started_at"`
+	LastEvent    int64                 `json:"last_event"`
+	Members      map[string]callMember `json:"members"`
 	// Everyone lists every Matrix user who was in the call at any point, so
 	// the card can say who took part after it ended.
 	Everyone []string `json:"everyone,omitempty"`
@@ -372,6 +375,10 @@ type matrixCallRecord struct {
 	Ended       bool `json:"ended,omitempty"`
 	// ByBridge is set for calls started with /matrix call.
 	ByBridge bool `json:"by_bridge,omitempty"`
+	// NoticeEventID is the announcement in the room and StarterID the
+	// Mattermost user who sent it, for calls started with /matrix call.
+	NoticeEventID string `json:"notice_event_id,omitempty"`
+	StarterID     string `json:"starter_id,omitempty"`
 }
 
 func (r *matrixCallRecord) prune(nowMs int64) {
@@ -424,6 +431,17 @@ func (p *Plugin) handleMatrixCallEvent(event MatrixEvent, channelID string) erro
 	}
 	rec.LastEvent = event.Timestamp
 	rec.prune(time.Now().UnixMilli())
+
+	// A call started in Element can be joined from Mattermost through Element
+	// Call too, in rooms that let a guest in.
+	if rec.PostID == "" && rec.JoinURL == "" && len(rec.Members) > 0 && cfg.callsMode() == callsModeElementCall && p.roomAdmitsGuests(event.RoomID) {
+		if channel, appErr := p.API.GetChannel(channelID); appErr == nil && channel != nil {
+			if template, err := callJoinTemplate(cfg.ElementCallURL, event.RoomID, channel.DisplayName, p.matrixServerDomain()); err == nil {
+				rec.JoinTemplate = template
+				rec.JoinURL = personalCallURL(template, "", "")
+			}
+		}
+	}
 
 	return p.updateMatrixCall(&rec, event.Sender, event.Timestamp)
 }
@@ -529,7 +547,7 @@ func (p *Plugin) callCardProps(rec *matrixCallRecord, endAt int64) model.StringI
 	if join == "" {
 		join = p.elementRoomURL(rec.RoomID)
 	}
-	return model.StringInterface{
+	props := model.StringInterface{
 		// from_matrix keeps the post out of the Mattermost → Matrix relay.
 		"from_matrix":    true,
 		"matrix_room_id": rec.RoomID,
@@ -539,6 +557,23 @@ func (p *Plugin) callCardProps(rec *matrixCallRecord, endAt int64) model.StringI
 		"participants":   p.matrixCallParticipantNames(rec, endAt > 0),
 		"join_url":       join,
 	}
+	if rec.JoinTemplate != "" {
+		props["join_template"] = rec.JoinTemplate
+		if p.getConfiguration().ElementURL != "" {
+			// People with a Matrix account can also join from Element itself.
+			props["element_url"] = p.elementRoomURL(rec.RoomID)
+		}
+	}
+	return props
+}
+
+// callCardMessage is the text of a call card. The mobile apps do not render the
+// card, only this text, so it carries the link.
+func callCardMessage(text string, props model.StringInterface) string {
+	if link, _ := props["join_url"].(string); link != "" {
+		text += fmt.Sprintf(" · [Join the call](%s)", link)
+	}
+	return text
 }
 
 func (p *Plugin) startMatrixCallCard(rec *matrixCallRecord, starter string, nowMs int64) error {
@@ -558,7 +593,7 @@ func (p *Plugin) startMatrixCallCard(rec *matrixCallRecord, starter string, nowM
 		UserId:    mmUserID,
 		ChannelId: rec.ChannelID,
 		Type:      matrixCallPostType,
-		Message:   fmt.Sprintf("📞 %s started a call in Matrix", name),
+		Message:   callCardMessage(fmt.Sprintf("📞 %s started a call in Matrix", name), props),
 		Props:     props,
 	})
 	if appErr != nil {
@@ -603,6 +638,7 @@ func (p *Plugin) endMatrixCallCard(rec *matrixCallRecord, nowMs int64) error {
 		if _, err := p.matrixClient.SetRoomState(rec.RoomID, widgetStateEventType, callWidgetID(rec.ChannelID), map[string]any{}, ""); err != nil {
 			p.logger.LogDebug("Could not remove the call widget", "error", err, "room_id", rec.RoomID)
 		}
+		p.endCallAnnouncement(rec, text)
 	}
 	return storeJSON(p.kvstore, matrixCallKeyPrefix+rec.RoomID, rec)
 }
@@ -648,75 +684,189 @@ func callWidgetID(channelID string) string {
 	return "mattermost_call_" + channelID
 }
 
-// expandCallURL fills the placeholders of the Element Call URL template and
-// checks that the result is an http(s) address.
-func expandCallURL(template string, vars map[string]string) (string, error) {
-	out := template
-	for key, value := range vars {
-		out = strings.ReplaceAll(out, "{"+key+"}", url.QueryEscape(value))
-	}
-	parsed, err := url.Parse(out)
+// escapeForURL escapes a value so that it reads the same in a path, a query and
+// a fragment; url.QueryEscape alone writes a space as "+", which a path keeps.
+func escapeForURL(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+}
+
+// callJoinTemplate turns the configured Element Call URL into the address of
+// the call in one room. {display_name} and {user_id} stay in, because they
+// belong to whoever opens the link. A plain address, such as
+// https://call.example.com, gets the room format Element Call uses.
+func callJoinTemplate(configured, roomID, roomName, serverName string) (string, error) {
+	configured = strings.TrimSpace(configured)
+	parsed, err := url.Parse(configured)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return "", errors.New("the Element Call URL must be an http(s) address")
 	}
-	return out, nil
+	if !strings.Contains(configured, "{") && parsed.RawQuery == "" && parsed.Fragment == "" {
+		base := strings.TrimSuffix(strings.TrimRight(configured, "/"), "/room")
+		configured = base + "/room/#/{room_name}?roomId={room_id}&viaServers={server_name}&displayName={display_name}"
+	}
+	return strings.NewReplacer(
+		"{room_id}", escapeForURL(roomID),
+		"{room_name}", escapeForURL(roomName),
+		"{server_name}", escapeForURL(serverName),
+	).Replace(configured), nil
+}
+
+// personalCallURL fills in who opens the link. With an empty name Element Call
+// asks a guest for one, which is what a link shared with everybody needs.
+func personalCallURL(template, displayName, mattermostUserID string) string {
+	return strings.NewReplacer(
+		"{display_name}", escapeForURL(displayName),
+		"{user_id}", escapeForURL(mattermostUserID),
+	).Replace(template)
+}
+
+// roomAdmitsGuests reports whether somebody who is not in the room can join it,
+// or ask to, from Element Call.
+func (p *Plugin) roomAdmitsGuests(roomID string) bool {
+	rules, err := p.matrixClient.GetRoomStateContent(roomID, "m.room.join_rules")
+	if err != nil {
+		p.logger.LogDebug("Could not read the room's join rule", "error", err, "room_id", roomID)
+		return false
+	}
+	rule, _ := rules["join_rule"].(string)
+	return rule == "public" || rule == "knock" || rule == "knock_restricted"
+}
+
+// openCallToMembers makes sure everybody in the room may join a call. Joining
+// writes a state event, which only moderators may do unless the room says
+// otherwise, so in most rooms ordinary people would be disconnected at once.
+// A level somebody chose for it is left alone. It reports whether everybody can
+// join.
+func (p *Plugin) openCallToMembers(roomID string) bool {
+	levels, err := p.matrixClient.GetPowerLevels(roomID)
+	if err != nil {
+		p.logger.LogWarn("Could not check who may join calls in the room", "error", err, "room_id", roomID)
+		return true // unknown: do not raise a false alarm
+	}
+	number := func(m map[string]any, key string, fallback float64) float64 {
+		if v, ok := m[key].(float64); ok {
+			return v
+		}
+		return fallback
+	}
+	everyone := number(levels, "users_default", 0)
+	needed := number(levels, "state_default", 50)
+	eventLevels, _ := levels["events"].(map[string]any)
+	if eventLevels == nil {
+		eventLevels = map[string]any{}
+	}
+	if number(eventLevels, callMemberEventLegacy, needed) <= everyone {
+		return true
+	}
+	if _, chosen := eventLevels[callMemberEventLegacy]; !chosen {
+		for _, eventType := range []string{callMemberEventLegacy, callMemberEventRTC} {
+			if _, chosen := eventLevels[eventType]; !chosen {
+				eventLevels[eventType] = everyone
+			}
+		}
+		levels["events"] = eventLevels
+		if _, err := p.matrixClient.SetRoomState(roomID, "m.room.power_levels", "", levels, p.BridgeBotUserID()); err == nil {
+			return true
+		}
+		p.logger.LogWarn("Could not let everybody in the room join calls", "error", err, "room_id", roomID)
+	}
+	key := "call_power_asked_" + roomID
+	if data, _ := p.kvstore.Get(key); len(data) == 0 {
+		_ = p.kvstore.Set(key, []byte("1"))
+		_ = p.matrixClient.SendNotice(roomID, "ℹ️ Only moderators can join calls in this room right now. To let everybody join, a room admin opens the room settings in Element, goes to Roles & Permissions and sets \"Join Element Call calls\" to Default.")
+	}
+	return false
+}
+
+// endCallAnnouncement replaces the announcement of a call started with
+// /matrix call, so that its join link does not outlive the call.
+func (p *Plugin) endCallAnnouncement(rec *matrixCallRecord, text string) {
+	if rec.NoticeEventID == "" || rec.StarterID == "" || p.mattermostToMatrixBridge == nil {
+		return
+	}
+	matrixUserID, sender, _, err := p.mattermostToMatrixBridge.resolveSender(rec.StarterID)
+	if err == nil {
+		_, err = sender.EditNoticeAsUser(rec.RoomID, rec.NoticeEventID, text, "", matrixUserID)
+	}
+	if err != nil {
+		p.logger.LogWarn("Could not mark the call announcement as ended", "error", err, "room_id", rec.RoomID)
+	}
+}
+
+// callDisplayName is the name a Mattermost user joins a call with.
+func (p *Plugin) callDisplayName(mattermostUserID string) string {
+	user, appErr := p.API.GetUser(mattermostUserID)
+	if appErr != nil || user == nil {
+		return ""
+	}
+	if name := user.GetDisplayName(model.ShowFullName); name != "" {
+		return name
+	}
+	return user.Username
 }
 
 // StartCall implements command.PluginAccessor: it starts a call in a bridged
-// channel that people on both sides can join through the configured URL.
-func (p *Plugin) StartCall(mattermostUserID, channelID, title string) (string, error) {
+// channel that people on both sides can join through the configured URL. It
+// returns the starter's own link and, when some people will not get in, a note
+// that says who and what to do about it.
+func (p *Plugin) StartCall(mattermostUserID, channelID, title string) (joinURL, note string, err error) {
 	cfg := p.getConfiguration()
 	if cfg.callsMode() != callsModeElementCall || cfg.ElementCallURL == "" {
-		return "", errors.New("calls that both sides can join are not configured: an administrator sets Calls mode to \"Presence and Element Call\" and an Element Call URL in the plugin settings")
+		return "", "", errors.New("calls that both sides can join are not configured: an administrator sets Calls mode to \"Presence and Element Call\" and an Element Call URL in the plugin settings")
 	}
 	if p.mattermostToMatrixBridge == nil || p.matrixClient == nil {
-		return "", errors.New("the bridge is not connected to Matrix")
+		return "", "", errors.New("the bridge is not connected to Matrix")
 	}
 	roomID, err := p.mattermostToMatrixBridge.GetMatrixRoomID(channelID)
 	if err != nil || roomID == "" {
-		return "", errors.New("this channel is not bridged to a Matrix room")
+		return "", "", errors.New("this channel is not bridged to a Matrix room")
 	}
 	if strings.HasPrefix(roomID, "#") {
 		if roomID, err = p.matrixClient.ResolveRoomAlias(roomID); err != nil {
-			return "", errors.Wrap(err, "could not resolve the Matrix room")
+			return "", "", errors.Wrap(err, "could not resolve the Matrix room")
 		}
 	}
 
 	var existing matrixCallRecord
 	if loadJSON(p.kvstore, matrixCallKeyPrefix+roomID, &existing) && !existing.Ended && existing.PostID != "" && existing.JoinURL != "" {
-		return existing.JoinURL, nil // one call per room at a time
+		if existing.JoinTemplate == "" {
+			return existing.JoinURL, "", nil
+		}
+		return personalCallURL(existing.JoinTemplate, p.callDisplayName(mattermostUserID), mattermostUserID), "", nil // one call per room at a time
 	}
 
-	user, appErr := p.API.GetUser(mattermostUserID)
-	if appErr != nil {
-		return "", errors.Wrap(appErr, "could not load your account")
-	}
-	name := user.GetDisplayName(model.ShowFullName)
+	name := p.callDisplayName(mattermostUserID)
 	if name == "" {
-		name = user.Username
+		return "", "", errors.New("could not load your account")
 	}
 	channel, appErr := p.API.GetChannel(channelID)
 	if appErr != nil {
-		return "", errors.Wrap(appErr, "could not load the channel")
+		return "", "", errors.Wrap(appErr, "could not load the channel")
 	}
 	if title == "" {
 		title = channel.DisplayName
 	}
 
-	joinURL, err := expandCallURL(cfg.ElementCallURL, map[string]string{
-		"room_id":      roomID,
-		"room_name":    channel.DisplayName,
-		"display_name": name,
-		"user_id":      mattermostUserID,
-	})
+	template, err := callJoinTemplate(cfg.ElementCallURL, roomID, channel.DisplayName, p.matrixServerDomain())
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	// The link everybody sees must not carry the starter's name: guests would
+	// all join under it.
+	sharedURL := personalCallURL(template, "", "")
+
+	var notes []string
+	if !p.openCallToMembers(roomID) {
+		notes = append(notes, "Only moderators of the Matrix room can join. To let everybody join, a room admin opens the room settings in Element, goes to Roles & Permissions and sets \"Join Element Call calls\" to Default.")
+	}
+	if !p.roomAdmitsGuests(roomID) {
+		notes = append(notes, "The Matrix room is private, so only people who sign in with a Matrix account that is in the room can join. To let others in as guests, a room admin changes who can join in the room settings in Element.")
 	}
 
 	// A widget makes Element show the call in the room.
 	widget := map[string]any{
 		"type":          "m.custom",
-		"url":           joinURL,
+		"url":           sharedURL,
 		"name":          "Call: " + title,
 		"id":            callWidgetID(channelID),
 		"creatorUserId": p.BridgeBotUserID(),
@@ -730,43 +880,48 @@ func (p *Plugin) StartCall(mattermostUserID, channelID, title string) (string, e
 	// Announce it in Matrix as the person who started it.
 	matrixUserID, sender, _, err := p.mattermostToMatrixBridge.resolveSender(mattermostUserID)
 	if err != nil {
-		return "", errors.Wrap(err, "failed to get the sending Matrix account")
+		return "", "", errors.Wrap(err, "failed to get the sending Matrix account")
 	}
 	if err := p.mattermostToMatrixBridge.ensureSenderInRoom(sender, matrixUserID, roomID, mattermostUserID); err != nil {
-		return "", errors.Wrap(err, "failed to join the room")
+		return "", "", errors.Wrap(err, "failed to join the room")
 	}
-	body := fmt.Sprintf("📞 %s started a call: %s Join: %s", name, title, joinURL)
-	htmlBody := fmt.Sprintf(`📞 <strong>%s</strong> started a call: %s <a href="%s">Join the call</a>`, html.EscapeString(name), html.EscapeString(title), html.EscapeString(joinURL))
-	if _, err := sender.SendNoticeAsUser(roomID, body, htmlBody, matrixUserID); err != nil {
-		return "", errors.Wrap(err, "failed to announce the call in Matrix")
+	body := fmt.Sprintf("📞 %s started a call: %s Join: %s", name, title, sharedURL)
+	htmlBody := fmt.Sprintf(`📞 <strong>%s</strong> started a call: %s <a href="%s">Join the call</a>`, html.EscapeString(name), html.EscapeString(title), html.EscapeString(sharedURL))
+	notice, err := sender.SendNoticeAsUser(roomID, body, htmlBody, matrixUserID)
+	if err != nil {
+		return "", "", errors.Wrap(err, "failed to announce the call in Matrix")
 	}
 
 	// And in Mattermost as a card with a join button.
 	rec := &matrixCallRecord{
-		ChannelID: channelID,
-		RoomID:    roomID,
-		Title:     title,
-		JoinURL:   joinURL,
-		StartedAt: time.Now().UnixMilli(),
-		LastEvent: time.Now().UnixMilli(),
-		Members:   map[string]callMember{},
-		ByBridge:  true,
+		ChannelID:     channelID,
+		RoomID:        roomID,
+		Title:         title,
+		JoinURL:       sharedURL,
+		JoinTemplate:  template,
+		NoticeEventID: notice.EventID,
+		StarterID:     mattermostUserID,
+		StartedAt:     time.Now().UnixMilli(),
+		LastEvent:     time.Now().UnixMilli(),
+		Members:       map[string]callMember{},
+		ByBridge:      true,
 	}
+	props := p.callCardProps(rec, 0)
 	created, appErr := p.API.CreatePost(&model.Post{
 		UserId:    mattermostUserID,
 		ChannelId: channelID,
 		Type:      matrixCallPostType,
-		Message:   fmt.Sprintf("📞 %s started a call", name),
-		Props:     p.callCardProps(rec, 0),
+		Message:   callCardMessage(fmt.Sprintf("📞 %s started a call: %s", name, title), props),
+		Props:     props,
 	})
 	if appErr != nil {
-		return "", errors.Wrap(appErr, "failed to post the call card")
+		return "", "", errors.Wrap(appErr, "failed to post the call card")
 	}
 	rec.PostID = created.Id
 	if err := storeJSON(p.kvstore, matrixCallKeyPrefix+roomID, rec); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return joinURL, nil
+	return personalCallURL(template, name, mattermostUserID), strings.Join(notes, " "), nil
 }
 
 // askForWidgetPower tells a room, once, that the bridge bot cannot add the call

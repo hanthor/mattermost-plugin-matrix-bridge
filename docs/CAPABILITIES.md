@@ -90,9 +90,9 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 |---|---|---|---|
 | Call announced in the room (who started, who is in, join link, ended) | Mattermost → Matrix | ✅ | A Mattermost Calls post becomes a notice with a join link and a com.mattermost.bridge.call state event; the notice is edited when the call ends. |
 | Call shown as a card in the channel (participants, duration, join button) | Matrix → Mattermost | ✅ | m.rtc.member and org.matrix.msc3401.call.member state become a custom_matrix_call post that is updated as people join and leave. |
-| One call both sides can join | Mattermost → Matrix | 🟡 | /matrix call adds a widget to the room and posts a card with the configured Element Call URL. The bridge does not verify the call service itself; docs/CALLS_AND_MIRROR_MODE.md has a manual checklist for a real deployment (the test environment cannot run the media server). |
+| One call both sides can join | Mattermost → Matrix | 🟡 | /matrix call puts Element Call in the room and posts a card with a Join button. Verified with a real Element Call and LiveKit: someone in Mattermost and someone in Element hear and see each other, and the card follows who is in. Partial because it needs your own Element Call, and because someone who joins from Mattermost without a Matrix account comes in as a guest under their name, which only works in rooms that are public or can be knocked on. See docs/CALLS_AND_MIRROR_MODE.md. |
 | Audio and video relayed between Mattermost Calls and MatrixRTC | Mattermost → Matrix | ❌ | Both sides run their own media servers and signalling; a relay would be a full WebRTC endpoint on each side. Not planned. |
-| Call recordings and transcripts | Mattermost → Matrix | ❌ | Not claimed: no end-to-end test can verify it (the suite runs the real Calls plugin, but recording needs a license and the calls-offloader service). The bridge does carry a recording or transcript the Calls plugin posts (custom_calls_recording, custom_calls_transcription, file attached) to the room with a caption, in the thread of the call's announcement; that is unit-tested against the post format in the plugin's source, and becomes Supported once someone verifies it against a running Calls plugin. |
+| Call recordings and transcripts | Mattermost → Matrix | ✅ | The recording the Calls plugin posts reaches the room as a video in the thread of the call's announcement; verified with Mattermost's own recorder. A transcript takes the same path, which is unit-tested. Recording needs Mattermost's calls-offloader service and, outside developer mode, an Enterprise license. |
 
 ## Mirror mode
 
@@ -203,7 +203,7 @@ Legend: ✅ supported · 🟡 partial · ❌ gap · — not applicable
 
 ## Totals
 
-- ✅ supported: 110
+- ✅ supported: 111
 - 🟡 partial: 3
-- ❌ gap: 2
+- ❌ gap: 1
 - — n/a: 0

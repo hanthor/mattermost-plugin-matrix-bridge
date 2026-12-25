@@ -79,6 +79,19 @@ func (c *mmClient) wait(t *testing.T, what string, pred func(*model.WebSocketEve
 	return found
 }
 
+// Events returns every event of a type received so far.
+func (c *mmClient) Events(eventType string) []*model.WebSocketEvent {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*model.WebSocketEvent
+	for _, ev := range c.events {
+		if string(ev.EventType()) == eventType {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
 func eventPost(t *testing.T, ev *model.WebSocketEvent) *model.Post {
 	t.Helper()
 	raw, _ := ev.GetData()["post"].(string)

@@ -12,9 +12,8 @@ token or through the first message after shared login), call presence in both
 directions (Tier 1) and `/matrix call` with a configurable Element Call URL
 (Tier 2). Retiring a mirror when a native account is linked later (scenario 4),
 deactivation handling (scenario 5) and encrypted rooms (scenario 7, see
-[ENCRYPTION.md](ENCRYPTION.md)) are implemented too. Not implemented:
-recordings and transcripts as thread attachments and power levels from channel
-roles (scenario 10). The ghost-to-mirror migration
+[ENCRYPTION.md](ENCRYPTION.md)) are implemented too, and so are recordings and
+transcripts in the call's thread. The ghost-to-mirror migration
 (`/matrix migrate ghosts-to-mirror`) and a cut-over mode that freezes accounts
 and rooms are implemented; cut-over is deliberately smaller than the
 read-only relay sketched in scenario 6. The sections below describe the design; the
@@ -28,7 +27,7 @@ capability matrix is the authoritative list of what works.
 | --- | --- | --- |
 | Product | Calls plugin (`com.mattermost.calls`) | Element Call and other MatrixRTC clients; legacy 1:1 VoIP |
 | Signalling | Plugin websocket events; a call is a post of type `custom_calls` whose props carry `start_at`, `end_at`, `participants`, `title`, recordings | MatrixRTC: per-participant room state (`org.matrix.msc3401.call.member`, standardised as `m.rtc.member`, MSC4143); legacy DMs use `m.call.invite` / `m.call.hangup` |
-| Media | WebRTC through the plugin or `rtcd` | LiveKit SFU selected through `.well-known` (`org.matrix.msc4143.rtc_foci`, MSC4195) |
+| Media | WebRTC through the plugin or `rtcd` | LiveKit SFU that clients learn about from the homeserver (MSC4143, MSC4195) |
 | Join from outside | `https://<site>/<team>/channels/<channel>?join_call=true` (needs a Mattermost account) | A Matrix account on any homeserver; Element Call also supports guest join when its homeserver allows it |
 
 Both sides run their own SFU and their own signalling. A bot that joins both
@@ -101,8 +100,9 @@ Flow
      deployment's Element with the room, where they are already logged in;
    - a **mirror-mode** user (Part 2) has their own account and joins the same
      way once they have claimed it;
-   - anyone else uses Element Call's guest join when the homeserver allows
-     it, otherwise the button explains that linking an account is needed.
+   - anyone else joins as a guest under their Mattermost name, when the room is
+     public or can be knocked on and the homeserver lets guests register. In a
+     private room the person needs a Matrix account that is in the room.
 3. Participant state flows through Tier 1, so Mattermost shows who is in the
    call even though the media never touches Mattermost.
 
@@ -111,41 +111,93 @@ A configuration setting `calls_mode` selects `off`, `presence` (Tier 1) or
 Call. Mattermost Calls keeps working as before for Mattermost-only
 conversations; the bridge only mirrors it.
 
-### Verifying a call deployment (manual checklist, #46)
+### Setting up calls both sides can join
 
-The bridge's side of `/matrix call` is tested: the widget state, the room
-announcement, the card, the URL expansion. What is **not** verified by any
-automated test is the other side: a running Element Call with its LiveKit
-backend, and how Element renders the widget. The end-to-end stack cannot run it
-(the media server image is not available to the test environment), so check it
-by hand when you deploy, and treat the URL placeholder in the settings as an
-example only.
+`/matrix call` needs an [Element Call](https://github.com/element-hq/element-call)
+of your own. The end-to-end suite (`TestElementCall`) runs this setup for real:
+someone in Mattermost and someone in Element join the same call and receive each
+other's sound and picture. It was checked with Element Call 0.30.2, LiveKit
+1.14.1, lk-jwt-service 0.10.0 and Synapse.
 
-You need: Element Call served over HTTPS, a LiveKit server with its JWT
-service, the homeserver advertising the focus in `/.well-known/matrix/client`
-(`org.matrix.msc4143.rtc_foci`), and the homeserver options Element Call asks
-for in its own self-hosting guide (check the current guide; they change).
+**You need**
 
-1. Set **Calls** to *Presence and Element Call* and the **Element Call URL** to
-   your deployment's room address, then run `/matrix call` in a bridged
-   channel.
-2. In Element, open the room: you should see the call widget and a **Join
-   call** banner. If the widget shows an error page, the URL format is wrong
-   for your Element Call version; copy the address Element Call itself uses for
-   a room and rebuild the template from it.
-3. Click **Join in Element** on the card in Mattermost: it should open Element
-   Call on the same room, with your Matrix name when you are linked or have a
-   mirror account.
-4. Join from Element as a second person: the card in Mattermost should list
-   both of you, and show the duration when the call ends.
-5. As a Mattermost user with no Matrix account, try the card's link: it should
-   offer guest join if your homeserver allows it, or explain why not.
-6. End the call: the room announcement and the card should both show it ended.
+| Piece | What it does |
+|---|---|
+| Element Call, served over HTTPS | The page people join in. Browsers give a page the camera only over HTTPS. |
+| [LiveKit](https://github.com/livekit/livekit) | Carries sound and picture. Its UDP ports must be reachable from people's browsers. |
+| [lk-jwt-service](https://github.com/element-hq/lk-jwt-service) | Lets people on your homeserver into LiveKit. |
 
-Write down which step failed and with which Element Call and homeserver
-versions, and keep the template that worked in your own runbook. Once someone
-has run this against a real deployment, the recommended template and the
-capability status (`calls.join`) can be updated from what was observed.
+**On the homeserver (Synapse)**
+
+1. Tell clients where the token service is. Current versions of Element and
+   Element Call ask the homeserver; the older `org.matrix.msc4143.rtc_foci` entry
+   in `/.well-known/matrix/client` is no longer enough.
+
+   ```yaml
+   matrix_rtc:
+     transports:
+       - type: livekit
+         livekit_service_url: https://matrix-rtc.example.com
+   experimental_features:
+     msc4143_enabled: true   # until your Synapse has this on by default
+   max_event_delay_duration: 24h
+   ```
+
+2. Register lk-jwt-service as an application service, next to the bridge's, and
+   give it the same tokens (`LIVEKIT_AS_TOKEN`, `LIVEKIT_HS_TOKEN`,
+   `LIVEKIT_HS_SERVER_NAME`). Without it, joining can fail with a 401. Its README
+   has a registration file.
+3. Let the token service hear when somebody's connection breaks: point LiveKit's
+   webhook at its `/sfu_webhook`, or set
+   `LIVEKIT_SANITY_CHECK_INTERVAL_SECONDS`. Otherwise a person whose browser
+   crashed can stay listed in the call for hours.
+4. To let Mattermost users without a Matrix account join, allow guests to
+   register.
+
+Element Call's own
+[self-hosting guide](https://github.com/element-hq/element-call/blob/livekit/docs/self-hosting.md)
+is the reference for these; its options change between versions.
+
+**In the plugin's settings**
+
+1. Set **Calls** to *Presence and Element Call*.
+2. Set **Element Call URL** to the address alone, such as
+   `https://call.example.com`. The bridge adds the room to it.
+3. Set **Element Web URL** if you host Element yourself.
+
+**Who can join**
+
+- *People in Element* join from the room. Matrix rooms let only moderators record
+  who is in a call unless told otherwise, and Element Call drops everybody else.
+  The bridge opens this when it is allowed to change the room's permissions, and
+  otherwise says so when the call starts. To do it yourself, open the room's
+  **Settings → Roles & Permissions** in Element and let everybody join calls.
+- *People in Mattermost* get **Join the call** on the card. In a public room, or
+  one that can be knocked on, it works without a Matrix account. In a private room
+  they need an account that is in the room: **I have a Matrix account: open in
+  Element**.
+
+**Checking it**
+
+Run `/matrix call Test`, press **Join the call** in Mattermost, and join from
+Element as somebody else. You should see and hear each other, and the card should
+list you both.
+
+| What you see | Usual cause |
+|---|---|
+| Element Call says the server does not support calls | Step 1 on the homeserver: no transport is advertised. |
+| You are dropped right after joining | The room lets only moderators join calls. |
+| You are in the call but there is no sound or picture | LiveKit's UDP ports are blocked, or it announces an address browsers cannot reach. |
+| "Something went wrong" for a Mattermost user | The room is private, or guests may not register. |
+| Somebody stays on the card after closing the browser | Step 3 on the homeserver. |
+
+### Recording a Mattermost call
+
+Recordings are made by the Calls plugin, not by the bridge: they need
+Mattermost's [calls-offloader](https://github.com/mattermost/calls-offloader)
+service and an Enterprise license. The bridge then sends the video to the Matrix
+room, in the thread of the call's announcement. `TestCallRecording` checks this
+with Mattermost's own recorder.
 
 ### Things to get right
 

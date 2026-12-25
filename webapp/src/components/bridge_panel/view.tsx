@@ -13,6 +13,7 @@ export type Props = {
     claim: Claim | null;
     linkCode: LinkCode | null;
     callURL: string;
+    callNote?: string;
     busy: boolean;
     onClaim: () => void;
     onStartLink: () => void;
@@ -43,7 +44,7 @@ const kindLabel = (kind: RoomMember['kind']) => {
     }
 };
 
-export function ChannelSection({channel, members = [], callURL, busy, onStartCall, onBridge}: Pick<Props, 'channel' | 'members' | 'callURL' | 'busy' | 'onStartCall' | 'onBridge'>) {
+export function ChannelSection({channel, members = [], callURL, callNote, busy, onStartCall, onBridge}: Pick<Props, 'channel' | 'members' | 'callURL' | 'callNote' | 'busy' | 'onStartCall' | 'onBridge'>) {
     if (!channel) {
         return null;
     }
@@ -120,6 +121,7 @@ export function ChannelSection({channel, members = [], callURL, busy, onStartCal
                             </a>
                         </p>
                     )}
+                    {callURL && callNote && <p style={mutedStyle}>{`⚠️ ${callNote}`}</p>}
                 </>
             ) : (
                 <>
