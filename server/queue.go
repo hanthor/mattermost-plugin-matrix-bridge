@@ -27,7 +27,9 @@ type Task struct {
 // worker has its own lane; a task goes to the lane its Key hashes to, so tasks
 // with one key are strictly ordered while different keys run in parallel.
 type EventQueue struct {
-	lanes       []chan Task
+	lanes       []*taskLane
+	capacity    int64
+	waiting     atomic.Int64
 	workerCount int
 	stopChan    chan struct{}
 	wg          sync.WaitGroup
@@ -45,7 +47,46 @@ type EventQueue struct {
 	OnFinalFailure func(task Task, err error)
 }
 
-// NewEventQueue creates a new EventQueue with the specified number of workers
+// eventQueueCapacity is how many changes may wait in memory, over all channels
+// together. A change that does not fit is journaled and sent by a background
+// pass, possibly after newer ones, so this is far above any real burst.
+const eventQueueCapacity = 20_000
+
+// taskLane is the list of tasks waiting for one worker. It grows as needed: a
+// burst in one channel may use all of the queue's capacity.
+type taskLane struct {
+	mu    sync.Mutex
+	tasks []Task
+	wake  chan struct{} // holds a token when the lane may have tasks
+}
+
+func (l *taskLane) push(task Task) {
+	l.mu.Lock()
+	l.tasks = append(l.tasks, task)
+	l.mu.Unlock()
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (l *taskLane) pop() (Task, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.tasks) == 0 {
+		return Task{}, false
+	}
+	task := l.tasks[0]
+	l.tasks[0] = Task{} // let go of the payload
+	l.tasks = l.tasks[1:]
+	if len(l.tasks) == 0 {
+		l.tasks = nil
+	}
+	return task, true
+}
+
+// NewEventQueue creates a new EventQueue with the specified number of workers.
+// The lanes share room for bufferSize waiting tasks.
 func NewEventQueue(workerCount int, bufferSize int, logger Logger, metrics *Metrics) *EventQueue {
 	if workerCount <= 0 {
 		workerCount = 1
@@ -53,15 +94,14 @@ func NewEventQueue(workerCount int, bufferSize int, logger Logger, metrics *Metr
 	if bufferSize < 0 {
 		bufferSize = 100
 	}
-	// The buffer is shared out between the lanes, rounded up.
-	perLane := (bufferSize + workerCount - 1) / workerCount
-	lanes := make([]chan Task, workerCount)
+	lanes := make([]*taskLane, workerCount)
 	for i := range lanes {
-		lanes[i] = make(chan Task, perLane)
+		lanes[i] = &taskLane{wake: make(chan struct{}, 1)}
 	}
 
 	return &EventQueue{
 		lanes:       lanes,
+		capacity:    int64(bufferSize),
 		workerCount: workerCount,
 		stopChan:    make(chan struct{}),
 		logger:      logger,
@@ -71,24 +111,12 @@ func NewEventQueue(workerCount int, bufferSize int, logger Logger, metrics *Metr
 }
 
 // Depth is how many tasks are waiting for a worker.
-func (q *EventQueue) Depth() int {
-	n := 0
-	for _, l := range q.lanes {
-		n += len(l)
-	}
-	return n
-}
+func (q *EventQueue) Depth() int { return int(q.waiting.Load()) }
 
 // Capacity is how many tasks can wait.
-func (q *EventQueue) Capacity() int {
-	n := 0
-	for _, l := range q.lanes {
-		n += cap(l)
-	}
-	return n
-}
+func (q *EventQueue) Capacity() int { return int(q.capacity) }
 
-func (q *EventQueue) lane(key string) chan Task {
+func (q *EventQueue) lane(key string) *taskLane {
 	if key == "" {
 		return q.lanes[int(q.next.Add(1)%uint64(len(q.lanes)))]
 	}
@@ -120,27 +148,34 @@ func (q *EventQueue) Enqueue(task Task) error {
 		task.CreatedAt = time.Now()
 	}
 
-	select {
-	case q.lane(task.Key) <- task:
-		return nil
-	default:
-		// Queue is full
+	if q.waiting.Add(1) > q.capacity {
+		q.waiting.Add(-1)
 		return fmt.Errorf("event queue is full")
 	}
+	q.lane(task.Key).push(task)
+	return nil
 }
 
-func (q *EventQueue) worker(lane chan Task) {
+func (q *EventQueue) worker(lane *taskLane) {
 	defer q.wg.Done()
 
 	for {
 		select {
 		case <-q.stopChan:
 			return
-		case task, ok := <-lane:
-			if !ok {
+		case <-lane.wake:
+		}
+		for {
+			select {
+			case <-q.stopChan:
 				return
+			default:
 			}
-
+			task, ok := lane.pop()
+			if !ok {
+				break
+			}
+			q.waiting.Add(-1)
 			q.processTask(task)
 		}
 	}

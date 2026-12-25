@@ -80,10 +80,12 @@ end-to-end test.
 - settings changed while the bridge runs; the welcome email arrives at a real
   mail server
 
-`TestFormatting`, `TestFiles`, `TestBusyChannel`, `TestChannelLifecycle`
+`TestFormatting`, `TestFiles`, `TestBusyChannel`, `TestBurst`,
+`TestChannelLifecycle`
 
 - every kind of formatting and file, in both directions, compared on arrival
 - eight people writing 200 messages at once: none lost, doubled or reordered
+- 600 messages into one channel faster than Matrix takes them, still in order
 - private channels, bots, `/me`, thread edits, archive and restore
 
 `TestRealMattermostCall`

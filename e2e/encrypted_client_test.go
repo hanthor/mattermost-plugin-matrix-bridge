@@ -15,6 +15,8 @@ import (
 	"maunium.net/go/mautrix/crypto/attachment"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
+
+	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/e2ee"
 )
 
 // encryptedClient is a Matrix client with its own encryption device, standing
@@ -55,7 +57,7 @@ func newEncryptedClient(t *testing.T, cs *client.CSAPI) *encryptedClient {
 	cli.DeviceID = id.DeviceID(cs.DeviceID)
 
 	log := zerolog.Nop()
-	mach := crypto.NewOlmMachine(cli, &log, crypto.NewMemoryStore(nil), testStateStore{})
+	mach := crypto.NewOlmMachine(cli, &log, e2ee.NewSafeStore(nil), testStateStore{})
 	require.NoError(t, mach.Load(ctx))
 	require.NoError(t, mach.ShareKeys(ctx, -1))
 

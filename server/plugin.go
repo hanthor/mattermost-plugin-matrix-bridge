@@ -162,8 +162,7 @@ func (p *Plugin) OnActivate() error {
 	p.maxProfileImageSize = DefaultMaxProfileImageSize
 	p.maxFileSize = DefaultMaxFileSize
 
-	// Initialize event queue: 4 workers, 1000 buffer
-	p.eventQueue = NewEventQueue(4, 1000, p.logger, p.metrics)
+	p.eventQueue = NewEventQueue(4, eventQueueCapacity, p.logger, p.metrics)
 	p.eventQueue.MaxAttempts = inboxAttempts
 	p.eventQueue.RetryBackoff = []time.Duration{500 * time.Millisecond, 2 * time.Second}
 	p.eventQueue.OnFinalFailure = p.onTaskFailed

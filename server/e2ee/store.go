@@ -41,10 +41,10 @@ const (
 )
 
 // Store is a crypto.Store whose contents survive restarts. It keeps everything
-// in memory (crypto.MemoryStore) and writes a compressed snapshot to the
+// in memory (SafeStore) and writes a compressed snapshot to the
 // key-value store shortly after anything changes.
 type Store struct {
-	*crypto.MemoryStore
+	*SafeStore
 
 	kv        KV
 	box       *secretbox.Box // seals the pickle key; nil stores it as is
@@ -67,7 +67,7 @@ func NewStore(kv KV, box *secretbox.Box) (*Store, error) {
 		return nil, err
 	}
 	s.pickleKey = key
-	s.MemoryStore = crypto.NewMemoryStore(s.onSave)
+	s.SafeStore = NewSafeStore(s.onSave)
 	if err := s.load(); err != nil {
 		return nil, errors.Wrap(err, "could not load the encryption state")
 	}
