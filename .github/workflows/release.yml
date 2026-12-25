@@ -1,11 +1,16 @@
-# Pushing a tag like v0.1.0 builds the release and leaves it as a draft on the
-# releases page, for somebody to read and publish. Pull requests that touch how a
-# release is made build the files without publishing them.
+# Prepares releases by itself. Once a commit on master has passed every test, and
+# the newest version in CHANGELOG.md has not been released, this builds it and leaves
+# a draft on the releases page. Publishing the draft there creates the tag. Until
+# then each tested commit on master replaces the draft with a newer build.
+#
+# Pull requests that touch how a release is made build the files and stop there, as
+# does running this by hand on another branch than master.
 name: release
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_run:
+    workflows: [e2e]
+    types: [completed]
+    branches: [master]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -14,26 +19,72 @@ on:
       - Makefile
       - plugin.json
   workflow_dispatch:
-    inputs:
-      version:
-        description: Version to try building, such as v0.1.0. Nothing is published.
-        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && github.ref || 'master' }}
   cancel-in-progress: false
 
 jobs:
+  plan:
+    # A pull request from a fork's own master also counts as "master" above.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+      build: ${{ steps.plan.outputs.build }}
+      draft: ${{ steps.plan.outputs.draft }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Decide what to do
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FOR_REAL: ${{ github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          tag=$(build/release.sh --next)
+          build=true
+          draft=$FOR_REAL
+          if [ "$FOR_REAL" = true ]; then
+            if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+              echo "$tag is released already. Add a newer version to CHANGELOG.md for the next one." >> "$GITHUB_STEP_SUMMARY"
+              build=false
+              draft=false
+            else
+              for workflow in ci e2e; do
+                result=$(gh api "repos/$GH_REPO/actions/workflows/$workflow.yml/runs?head_sha=$sha&event=push" --jq '.workflow_runs[0].conclusion // "not finished"')
+                if [ "$result" != success ]; then
+                  echo "::error::The $workflow workflow has not passed on $sha ($result), so $tag is not prepared."
+                  exit 1
+                fi
+              done
+            fi
+          fi
+          printf '%s\n' "tag=$tag" "sha=$sha" "build=$build" "draft=$draft" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.sha }}
 
       - uses: actions/setup-go@v5
         with:
@@ -45,22 +96,9 @@ jobs:
           cache: npm
           cache-dependency-path: webapp/package-lock.json
 
-      - name: Choose the version
-        id: version
-        env:
-          REF_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          case "$GITHUB_EVENT_NAME" in
-            push) tag=$REF_NAME ;;
-            workflow_dispatch) tag=$INPUT_VERSION ;;
-            *) tag=v$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' CHANGELOG.md | head -1) ;;
-          esac
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
       - name: Build
         env:
-          TAG: ${{ steps.version.outputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: build/release.sh "$TAG"
 
       - uses: actions/upload-artifact@v4
@@ -71,26 +109,31 @@ jobs:
           retention-days: 7
 
   draft:
-    if: github.event_name == 'push'
-    needs: build
+    needs: [plan, build]
+    if: needs.plan.outputs.draft == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SHA: ${{ needs.plan.outputs.sha }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: release
           path: release
 
-      - name: Create the draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+      - name: Leave a draft of the release
         run: |
-          args=(--draft --verify-tag --title "$TAG" --notes-file release/NOTES.md)
+          # Replace the draft of an earlier commit. A published release is never touched.
+          gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id" |
+            while read -r id; do gh api -X DELETE "repos/$GH_REPO/releases/$id"; done
+          args=(--draft --target "$SHA" --title "$TAG" --notes-file release/NOTES.md)
           if [[ $TAG == *-* ]]; then
             args+=(--prerelease)
           fi
           gh release create "$TAG" "${args[@]}" release/*.tar.gz release/SHA256SUMS
+          echo "$TAG is ready to publish: $GITHUB_SERVER_URL/$GH_REPO/releases" >> "$GITHUB_STEP_SUMMARY"
