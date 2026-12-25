@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -57,6 +58,7 @@ func inboxKey(prefix, eventID string) string {
 // journaled nor queued is lost unless the caller makes the homeserver retry.
 func (p *Plugin) dispatchInbound(e MatrixEvent, journal bool) (journaled bool, err error) {
 	key := inboxKey(inboxKeyPrefix, e.EventID)
+	p.inbox.inflight.Store(key, struct{}{}) // first, so a replay leaves it alone
 	if journal && e.EventID != "" && p.kvstore != nil {
 		if data, mErr := json.Marshal(inboxEntry{Event: e, Received: time.Now().Unix()}); mErr == nil && len(data) <= inboxMaxBytes {
 			if sErr := p.kvstore.Set(key, data); sErr == nil {
@@ -69,7 +71,6 @@ func (p *Plugin) dispatchInbound(e MatrixEvent, journal bool) (journaled bool, e
 		journaled = true // replaying: it is in the journal already
 	}
 
-	p.inbox.inflight.Store(key, struct{}{})
 	err = p.eventQueue.Enqueue(Task{
 		Key:     e.RoomID,
 		ID:      "matrix-event-" + e.EventID,
@@ -92,10 +93,11 @@ func (p *Plugin) dispatchInbound(e MatrixEvent, journal bool) (journaled bool, e
 // completeInbound forgets an event whose handler is done.
 func (p *Plugin) completeInbound(e MatrixEvent) {
 	key := inboxKey(inboxKeyPrefix, e.EventID)
-	p.inbox.inflight.Delete(key)
+	// The journal first: a replay queues what is journaled and not in flight.
 	if p.kvstore != nil && e.EventID != "" {
 		_ = p.kvstore.Delete(key)
 	}
+	p.inbox.inflight.Delete(key)
 }
 
 // onTaskFailed is the queue's last resort: an inbound event that failed every
@@ -232,12 +234,12 @@ func (p *Plugin) stopInbox() {
 }
 
 // replayInbox queues journal entries that are not already queued or running
-// and are older than minAge.
+// and are older than minAge, in the order they were sent.
 func (p *Plugin) replayInbox(minAge time.Duration) {
 	if p.kvstore == nil || p.eventQueue == nil {
 		return
 	}
-	replayed := 0
+	var due []MatrixEvent
 	for page := 0; ; page++ {
 		keys, err := p.kvstore.ListKeysWithPrefix(page, 200, inboxKeyPrefix)
 		if err != nil {
@@ -259,17 +261,21 @@ func (p *Plugin) replayInbox(minAge time.Duration) {
 			if minAge > 0 && time.Since(time.Unix(entry.Received, 0)) < minAge {
 				continue
 			}
-			if _, err := p.dispatchInbound(entry.Event, false); err != nil {
-				return // queue full; the next pass tries again
-			}
-			replayed++
+			due = append(due, entry.Event)
 		}
 		if len(keys) < 200 {
 			break
 		}
 	}
-	if replayed > 0 {
-		p.logger.LogInfo("Replayed Matrix events from the journal", "count", replayed)
+	// The journal is keyed by event ID, which says nothing about time.
+	sort.SliceStable(due, func(i, j int) bool { return due[i].Timestamp < due[j].Timestamp })
+	for _, event := range due {
+		if _, err := p.dispatchInbound(event, false); err != nil {
+			return // queue full; the next pass tries again
+		}
+	}
+	if len(due) > 0 {
+		p.logger.LogInfo("Replayed Matrix events from the journal", "count", len(due))
 	}
 }
 

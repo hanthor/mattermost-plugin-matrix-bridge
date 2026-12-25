@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/matrix-org/complement/b"
@@ -240,4 +241,52 @@ func TestBusyChannel(t *testing.T) {
 		}
 		return out
 	})
+}
+
+// TestBurst writes to one channel much faster than the bridge can send to
+// Matrix. Every message arrives once, in the order it was written.
+func TestBurst(t *testing.T) {
+	h := NewHarness(t)
+	ctx := context.Background()
+	const people, each = 6, 100
+
+	reader := h.NewMatrixUser("reader")
+	channel := h.CreateChannel("burst", "Burst")
+	roomID := h.CreateMappedRoom(reader, channel.Id, "Burst")
+
+	var writers sync.WaitGroup
+	failed := make(chan error, people)
+	for n := range people {
+		user, cl := h.CreateMattermostUser(fmt.Sprintf("burst%d", n))
+		_, _, err := h.Admin.AddChannelMember(ctx, channel.Id, user.Id)
+		require.NoError(t, err)
+		writers.Go(func() {
+			for i := range each {
+				if _, _, err := cl.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: fmt.Sprintf("burst-%d-%03d", n, i)}); err != nil {
+					failed <- err
+					return
+				}
+			}
+		})
+	}
+	writers.Wait()
+	close(failed)
+	require.NoError(t, <-failed)
+
+	var got []string
+	WaitFor(t, 4*bridgeTimeout, "the whole burst to reach Matrix", func() bool {
+		got = got[:0]
+		for _, text := range roomTexts(t, reader, roomID) {
+			if strings.HasPrefix(text, "burst-") {
+				got = append(got, text)
+			}
+		}
+		return len(got) >= people*each
+	})
+	next := map[string]int{}
+	for _, text := range got {
+		who, number := text[:len("burst-0")], text[len("burst-0-"):]
+		require.Equal(t, fmt.Sprintf("%03d", next[who]), number, "%s is in order and not doubled", who)
+		next[who]++
+	}
 }

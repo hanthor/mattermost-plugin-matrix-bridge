@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -79,12 +80,14 @@ func (p *Plugin) sendOutbound(op string, post *model.Post, reaction *model.React
 	}
 	at := madeAt(entry, time.Now().UnixMilli())
 	job := outboxJob{key: p.nextOutboxKey(at, subject), entry: entry}
+	// Marked before it is journaled, so the background pass never takes it for
+	// one that was left behind.
+	p.outbox.inflight.Store(job.key, struct{}{})
 	if data, err := json.Marshal(entry); err == nil && len(data) <= inboxMaxBytes && p.kvstore != nil {
 		if err := p.kvstore.Set(job.key, data); err != nil {
 			p.logger.LogWarn("Could not journal an outgoing change", "error", err, "op", op)
 		}
 	}
-	p.outbox.inflight.Store(job.key, struct{}{})
 	p.outbox.order.hold(job, func(due outboxJob) {
 		if err := p.queueOutbound(due); err != nil {
 			// The entry is journaled; the background pass sends it shortly.
@@ -115,10 +118,12 @@ func (p *Plugin) queueOutbound(job outboxJob) error {
 }
 
 func (p *Plugin) finishOutbound(key string) {
-	p.outbox.inflight.Delete(key)
+	// The journal first: the background pass sends an entry that is in the
+	// journal and not in flight, which would send this one twice.
 	if p.kvstore != nil {
 		_ = p.kvstore.Delete(key)
 	}
+	p.outbox.inflight.Delete(key)
 }
 
 // runOutbound performs one change against Matrix.
@@ -164,7 +169,7 @@ func (p *Plugin) runOutbound(e outboxEntry) error {
 // onOutboundFailed runs when the queue has tried an outgoing change as often
 // as it will for now: it stays in the outbox with a later time.
 func (p *Plugin) onOutboundFailed(job outboxJob, cause error) {
-	p.outbox.inflight.Delete(job.key)
+	defer p.outbox.inflight.Delete(job.key) // once the entry has its later time
 	e := job.entry
 	e.Attempts++
 	e.Error = cause.Error()
@@ -340,11 +345,7 @@ func (p *Plugin) drainOutbox(atStart bool) {
 }
 
 func sortOutboxJobs(jobs []outboxJob) {
-	for i := 1; i < len(jobs); i++ {
-		for j := i; j > 0 && jobs[j].key < jobs[j-1].key; j-- {
-			jobs[j], jobs[j-1] = jobs[j-1], jobs[j]
-		}
-	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].key < jobs[j].key })
 }
 
 // outboxTellAuthorAt is the failed attempt after which the author is told their

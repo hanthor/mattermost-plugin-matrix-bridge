@@ -7,6 +7,15 @@ change settings or behaviour, and says so here.
 Adding a version here publishes its release: see [docs/RELEASING.md](docs/RELEASING.md).
 Collect changes under `## [Unreleased]` until then.
 
+## [0.1.2]
+
+- Fixed: when several hundred messages arrived in one channel or room at once,
+  some reached the other side after newer ones. They now keep their order.
+- Fixed: Matrix messages that were waiting when the plugin restarted could
+  arrive in Mattermost in the wrong order.
+- Fixed: a message that was being delivered while the bridge looked for
+  undelivered ones could, rarely, be sent twice.
+
 ## [0.1.1]
 
 - Fixed: on a homeserver that uses Matrix Authentication Service, the bridge could
