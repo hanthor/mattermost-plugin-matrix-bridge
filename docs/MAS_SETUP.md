@@ -26,9 +26,10 @@ you have no separate provider, Mattermost itself can be the provider; see
          └────────────────────────────────────────────┴───────────────────────┘
 ```
 
-- Mattermost signs people in with the provider (**OpenID Connect**, a
-  Mattermost Professional or Enterprise feature) and records the provider's
-  subject (`sub`) for each person.
+- Mattermost signs people in with the provider (**OpenID Connect**) and
+  records the provider's subject (`sub`) for each person. The Mattermost 12.1
+  Enterprise image offers this without a license, in its free Entry edition; Team
+  Edition does not have it, and 10.7.1 needs a paid license.
 - MAS is Synapse's sign-in service and uses the same provider as an **upstream**
   provider.
 - The bridge, in mirror mode, creates each person's Matrix account `@username`.
@@ -231,16 +232,26 @@ forwards to the Mattermost server it runs in.
 
 ## What is tested
 
+[`e2e/mas_company_login_test.go`](../e2e/mas_company_login_test.go) runs the
+recommended set-up from start to finish, with a real Mattermost, MAS, Synapse and
+OpenID Connect provider ([Dex](https://dexidp.io/)). The test only signs in, as a
+person would; the bridge does the rest:
+
+- a person signs in to Mattermost with the company login and writes a message,
+  which arrives in Matrix from their own account,
+- the same login in Matrix leads to that account, and what they write there is
+  their own post in Mattermost,
+- someone who had a Mattermost password and moves to the company login keeps
+  their Mattermost account and gets in to their Matrix account with it.
+
 The Mattermost-as-provider recipe runs in
 [`e2e/mas_mattermost_test.go`](../e2e/mas_mattermost_test.go) against a real
 Mattermost, MAS and Synapse: a person signs in to Matrix with their Mattermost
 account and lands on the account the bridge made for them.
 
-
-
-[`e2e/mas_test.go`](../e2e/mas_test.go) runs the whole thing against real
-software: Synapse delegating to MAS, MAS with an upstream OpenID Connect
-provider ([Dex](https://dexidp.io/)), and the appservice registered the way
+[`e2e/mas_test.go`](../e2e/mas_test.go) looks closer at the
+Matrix side: Synapse delegating to MAS, MAS with Dex as its upstream provider,
+and the appservice registered the way
 mirror mode registers the bridge (it owns the whole user namespace). It checks
 that:
 
@@ -256,11 +267,10 @@ that:
 - a subject that already belongs to someone else cannot be linked to another
   account.
 
-The plugin's side (account creation, the MAS requests, retry, claiming) has
-unit tests against a fake MAS. What is **not** covered by an automated test: the
-plugin driving a real Mattermost signed in with OpenID Connect (the test uses
-the subject the provider releases, as Mattermost records it, rather than a
-Mattermost login), and identity providers other than Dex. Dex's local password
+The plugin's side (account creation, the MAS requests, retry, claiming) also has
+unit tests against a fake MAS. What is **not** covered by an automated test:
+identity providers other than Dex, and the sign-in buttons in Element (the tests
+follow the same pages without a browser). Dex's local password
 connector releases the person's name as `name` and leaves `preferred_username`
 empty, so the test imports the localpart from `name`; most providers release
 `preferred_username`, which is what the example above uses.

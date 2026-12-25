@@ -21,6 +21,7 @@ import (
 
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/e2e/capabilities"
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/mas"
+	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
 )
 
 func readBody(t *testing.T, res *http.Response) string {
@@ -54,7 +55,9 @@ func probeSubject(t *testing.T, s *masStack, email string) string {
 		"client_id": {"probe"}, "redirect_uri": {"http://probe.invalid/callback"}, "response_type": {"code"},
 		"scope": {"openid profile email"}, "state": {"s"},
 	}.Encode()
-	code := walkDexLogin(t, client, s, authURL, email)
+	landed, err := url.Parse(walkDexLogin(t, client, authURL, email, "http://probe.invalid/callback"))
+	require.NoError(t, err)
+	code := landed.Query().Get("code")
 
 	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {"http://probe.invalid/callback"}}
 	req, err := http.NewRequest(http.MethodPost, s.DexBase+"/token", strings.NewReader(form.Encode()))
@@ -79,50 +82,38 @@ func probeSubject(t *testing.T, s *masStack, email string) string {
 
 var loginAction = regexp.MustCompile(`action="([^"]*)"`)
 
-// walkDexLogin follows Dex's sign-in for a person and returns the
-// authorization code from the final redirect.
-func walkDexLogin(t *testing.T, client *http.Client, s *masStack, startURL, email string) string {
+// walkDexLogin follows Dex's sign-in for a person and returns the address it
+// sends them back to, which starts with until.
+func walkDexLogin(t *testing.T, client *http.Client, startURL, email, until string) string {
 	t.Helper()
 	next := startURL
 	for i := 0; i < 10; i++ {
-		if strings.HasPrefix(next, "http://probe.invalid/callback") {
-			u, err := url.Parse(next)
-			require.NoError(t, err)
-			return u.Query().Get("code")
+		if strings.HasPrefix(next, until) {
+			return next
 		}
 		res, err := client.Get(next)
 		require.NoError(t, err, next)
 		loc := res.Header.Get("Location")
 		body := readBody(t, res)
-		if res.StatusCode >= 300 && res.StatusCode < 400 {
-			if strings.HasPrefix(loc, "http://probe.invalid/callback") {
-				u, err := url.Parse(loc)
-				require.NoError(t, err)
-				return u.Query().Get("code")
-			}
-			base, _ := url.Parse(next)
-			ref, err := base.Parse(loc)
+		base, err := url.Parse(next)
+		require.NoError(t, err)
+		if loc == "" {
+			// A sign-in form.
+			m := loginAction.FindStringSubmatch(body)
+			require.NotNil(t, m, "expected a login form at %s: %s", next, body)
+			base, err = base.Parse(strings.ReplaceAll(m[1], "&amp;", "&"))
 			require.NoError(t, err)
-			next = ref.String()
-			continue
+			post, err := client.PostForm(base.String(), url.Values{"login": {email}, "password": {dexUserPass}})
+			require.NoError(t, err)
+			loc = post.Header.Get("Location")
+			_ = readBody(t, post)
+			require.NotEmpty(t, loc, "dex should redirect after signing in (status %d)", post.StatusCode)
 		}
-		// A sign-in form.
-		m := loginAction.FindStringSubmatch(body)
-		require.NotNil(t, m, "expected a login form at %s: %s", next, body)
-		base, _ := url.Parse(next)
-		action, err := base.Parse(strings.ReplaceAll(m[1], "&amp;", "&"))
-		require.NoError(t, err)
-		form := url.Values{"login": {email}, "password": {dexUserPass}}
-		post, err := client.PostForm(action.String(), form)
-		require.NoError(t, err)
-		loc = post.Header.Get("Location")
-		_ = readBody(t, post)
-		require.NotEmpty(t, loc, "dex should redirect after signing in (status %d)", post.StatusCode)
-		ref, err := action.Parse(loc)
+		ref, err := base.Parse(loc)
 		require.NoError(t, err)
 		next = ref.String()
 	}
-	t.Fatalf("no authorization code after following the sign-in")
+	t.Fatalf("not sent back to %s after following the sign-in", until)
 	return ""
 }
 
@@ -143,6 +134,17 @@ func TestMASSharedLogin(t *testing.T) {
 			_ = res.Body.Close()
 			assert.Equal(t, http.StatusOK, res.StatusCode, u)
 		}
+	})
+
+	t.Run("the bridge can make its bot and ghosts while MAS delegates sign-in", func(t *testing.T) {
+		// Without mirror mode people appear in Matrix as ghosts.
+		bridge := matrix.NewClientWithLoggerAndRateLimit("http://"+stack.hosts["synapse:8008"], asToken, "", matrix.NewTestLogger(t), matrix.TestRateLimitConfig())
+		bridge.SetServerDomain(masServerName)
+		require.NoError(t, bridge.EnsureBotRegistered())
+		require.NoError(t, bridge.EnsureBotRegistered(), "again after a restart")
+		ghost, err := bridge.CreateGhostUser("mmuserid", "Grace", nil, "")
+		require.NoError(t, err)
+		assert.Equal(t, "@_mattermost_mmuserid:"+masServerName, ghost.UserID)
 	})
 
 	var adaMASID string

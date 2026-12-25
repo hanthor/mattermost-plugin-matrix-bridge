@@ -46,9 +46,13 @@ const (
 	masAdminPass  = "mas-admin-client-secret"
 	dexClientID   = "mas"
 	dexClientPass = "dex-client-secret-for-mas"
-	dexUserPass   = "Dex-User-Password-1"
-	asToken       = "as-token-for-the-bridge-0123456789"
-	hsToken       = "hs-token-for-synapse-0123456789"
+	// The client Mattermost uses at Dex when both sides share the company login.
+	dexMattermostID   = "mattermost"
+	dexMattermostPass = "dex-client-secret-for-mattermost"
+	mattermostBase    = "http://mattermost:8065"
+	dexUserPass       = "Dex-User-Password-1"
+	asToken           = "as-token-for-the-bridge-0123456789"
+	hsToken           = "hs-token-for-synapse-0123456789"
 )
 
 // masStackOptions picks the sign-in provider behind MAS.
@@ -56,12 +60,16 @@ type masStackOptions struct {
 	// Mattermost uses a real Mattermost (an OAuth 2.0 provider, not OpenID
 	// Connect) instead of Dex.
 	Mattermost bool
+	// CompanyLogin runs a Mattermost that signs people in with Dex, the same
+	// provider as MAS, and lets Synapse reach the bridge in it.
+	CompanyLogin bool
 }
 
 type masStack struct {
 	// In-network base URLs, as the containers and the OIDC redirects see them.
 	MASBase, DexBase, SynapseBase string
-	// MMBase, MMAdmin and MMApp are set when Mattermost is the provider.
+	// MMBase and MMAdmin are set when the stack has a Mattermost, MMApp when it is
+	// the provider.
 	MMBase  string
 	MMAdmin *model.Client4
 	MMApp   *model.OAuthApp
@@ -133,6 +141,9 @@ CREATE DATABASE mas ENCODING 'UTF8' LC_COLLATE='C' LC_CTYPE='C' TEMPLATE=templat
 			"enablePasswordDB": true,
 			"staticClients": []map[string]any{
 				{"id": dexClientID, "secret": dexClientPass, "name": "MAS", "redirectURIs": []string{stack.MASBase + "/upstream/callback/" + masProviderID}},
+				{"id": dexMattermostID, "secret": dexMattermostPass, "name": "Mattermost", "redirectURIs": []string{
+					mattermostBase + "/signup/openid/complete", mattermostBase + "/oauth/openid/complete",
+				}},
 				{"id": "probe", "secret": "probe-secret", "name": "Probe", "redirectURIs": []string{"http://probe.invalid/callback"}},
 			},
 			"staticPasswords": []map[string]any{
@@ -156,7 +167,17 @@ CREATE DATABASE mas ENCODING 'UTF8' LC_COLLATE='C' LC_CTYPE='C' TEMPLATE=templat
 			_ = dex.Terminate(context.Background())
 		})
 		stack.hosts["dex:5556"] = mappedAddr(t, dex, "5556/tcp")
-
+		if opts.CompanyLogin {
+			stack.startMattermost(t, ctx, nw, map[string]string{
+				"MM_OPENIDSETTINGS_ENABLE":            "true",
+				"MM_OPENIDSETTINGS_ID":                dexMattermostID,
+				"MM_OPENIDSETTINGS_SECRET":            dexMattermostPass,
+				"MM_OPENIDSETTINGS_DISCOVERYENDPOINT": stack.DexBase + "/.well-known/openid-configuration",
+				"MM_LOGSETTINGS_CONSOLELEVEL":         "DEBUG",
+				// Dex is on a private address here.
+				"MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS": "dex synapse mas",
+			})
+		}
 	}
 
 	// Matrix Authentication Service: a generated base configuration (so the
@@ -181,7 +202,11 @@ CREATE DATABASE mas ENCODING 'UTF8' LC_COLLATE='C' LC_CTYPE='C' TEMPLATE=templat
 	stack.hosts["mas:8080"] = mappedAddr(t, mas, "8080/tcp")
 
 	// Synapse delegating sign-in to MAS, with the bridge's appservice.
-	files := synapseFiles(t)
+	bridgeHost := "bridge.invalid:8065" // nothing listens: these tests only go through the homeserver
+	if opts.CompanyLogin {
+		bridgeHost = "mattermost:8065"
+	}
+	files := synapseFiles(t, bridgeHost)
 	syn, err := testcontainers.Run(ctx, envOr("E2E_SYNAPSE_IMAGE", defaultSynapseImage),
 		testcontainers.WithEnv(map[string]string{"SYNAPSE_CONFIG_PATH": "/data/homeserver.yaml"}),
 		testcontainers.WithFiles(files...),
@@ -293,18 +318,8 @@ func masConfiguration(t *testing.T, s *masStack) []byte {
 // its OAuth 2.0 provider is switched on and an application for MAS is created.
 func (s *masStack) startMattermostProvider(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork) {
 	t.Helper()
-	s.MMBase = "http://mattermost:8065"
-	mm := StartMattermost(t, ctx, MattermostOptions{
-		Network: nw.Name,
-		Alias:   "mattermost",
-		Env:     map[string]string{"MM_SERVICESETTINGS_ENABLEOAUTHSERVICEPROVIDER": "true"},
-	})
-	s.mm = mm
-	s.hosts["mattermost:8065"] = strings.TrimPrefix(mm.URL, "http://")
-
-	admin, _ := mm.CreateAdmin(t, ctx)
-	s.MMAdmin = admin
-	app, _, err := admin.CreateOAuthApp(ctx, &model.OAuthApp{
+	s.startMattermost(t, ctx, nw, map[string]string{"MM_SERVICESETTINGS_ENABLEOAUTHSERVICEPROVIDER": "true"})
+	app, _, err := s.MMAdmin.CreateOAuthApp(ctx, &model.OAuthApp{
 		Name:         "Matrix sign-in",
 		Description:  "Matrix Authentication Service",
 		Homepage:     s.MASBase,
@@ -315,12 +330,21 @@ func (s *masStack) startMattermostProvider(t *testing.T, ctx context.Context, nw
 	s.MMApp = app
 }
 
+// startMattermost adds a Mattermost with an administrator to the stack.
+func (s *masStack) startMattermost(t *testing.T, ctx context.Context, nw *testcontainers.DockerNetwork, env map[string]string) {
+	t.Helper()
+	s.MMBase = mattermostBase
+	s.mm = StartMattermost(t, ctx, MattermostOptions{Network: nw.Name, Alias: "mattermost", Env: env})
+	s.hosts["mattermost:8065"] = strings.TrimPrefix(s.mm.URL, "http://")
+	s.MMAdmin, _ = s.mm.CreateAdmin(t, ctx)
+}
+
 const masSharedSecret = "synapse-to-mas-shared-secret-0123456789"
 
 // synapseFiles is Synapse's configuration: delegating to MAS, the bridge's
 // appservice registration in mirror mode (it owns the whole user namespace),
 // and a signing key.
-func synapseFiles(t *testing.T) []testcontainers.ContainerFile {
+func synapseFiles(t *testing.T, bridgeHost string) []testcontainers.ContainerFile {
 	t.Helper()
 	seed := make([]byte, 32)
 	_, err := rand.Read(seed)
@@ -382,7 +406,7 @@ root:
 disable_existing_loggers: false
 `
 	appservice := fmt.Sprintf(`id: mattermost-bridge
-url: http://bridge.invalid:8065/plugins/com.mattermost.plugin-matrix-bridge
+url: http://%s/plugins/com.mattermost.plugin-matrix-bridge
 as_token: %s
 hs_token: %s
 sender_localpart: _mattermost_bridge
@@ -395,7 +419,7 @@ namespaces:
       regex: "@.*:hs\\.test"
   aliases: []
   rooms: []
-`, asToken, hsToken)
+`, bridgeHost, asToken, hsToken)
 
 	f := func(path, body string) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{Reader: strings.NewReader(body), ContainerFilePath: path, FileMode: 0o644}

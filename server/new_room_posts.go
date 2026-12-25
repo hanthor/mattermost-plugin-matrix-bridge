@@ -8,11 +8,13 @@ import (
 	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/store/kvstore"
 )
 
-// newRoomPosts keeps the posts made in a channel while its Matrix room is still
-// being created, so the first messages of a new channel are not lost.
+// newRoomPosts keeps the posts made in a channel, and the people who join it,
+// while its Matrix room is still being created, so neither are lost.
 type newRoomPosts struct {
 	mu   sync.Mutex
 	held map[string][]string // channel ID -> post IDs, for channels being set up
+	// joined is the same for the user IDs of people who joined.
+	joined map[string][]string
 }
 
 // begin starts holding the posts of a channel.
@@ -39,6 +41,21 @@ func (n *newRoomPosts) hold(channelID, postID string) bool {
 	return ok
 }
 
+// holdJoin keeps a person who joined for later. It reports false when no room is
+// being created for the channel.
+func (n *newRoomPosts) holdJoin(channelID, userID string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if _, ok := n.held[channelID]; !ok {
+		return false
+	}
+	if n.joined == nil {
+		n.joined = map[string][]string{}
+	}
+	n.joined[channelID] = append(n.joined[channelID], userID)
+	return true
+}
+
 // active reports whether a room is being created for the channel.
 func (n *newRoomPosts) active(channelID string) bool {
 	n.mu.Lock()
@@ -47,25 +64,33 @@ func (n *newRoomPosts) active(channelID string) bool {
 	return ok
 }
 
-// end stops holding the posts of a channel and returns the held ones.
-func (n *newRoomPosts) end(channelID string) []string {
+// end stops holding for a channel and returns the posts and people held.
+func (n *newRoomPosts) end(channelID string) (posts, joined []string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	posts := n.held[channelID]
+	posts, joined = n.held[channelID], n.joined[channelID]
 	delete(n.held, channelID)
-	return posts
+	delete(n.joined, channelID)
+	return posts, joined
 }
 
 // releaseNewRoomPosts sends what was posted while the channel's room was being
 // created. Posts are read again, so one that was edited meanwhile is sent as it
-// is now and one that was deleted is not sent at all.
+// is now and one that was deleted is not sent at all. Then it lets in the people who
+// joined meanwhile; that takes longer, and later posts must not overtake these.
 func (p *Plugin) releaseNewRoomPosts(channelID string) {
-	for _, postID := range p.newRoomPosts.end(channelID) {
+	posts, joined := p.newRoomPosts.end(channelID)
+	for _, postID := range posts {
 		post, appErr := p.API.GetPost(postID)
 		if appErr != nil || post == nil || post.DeleteAt != 0 {
 			continue
 		}
 		p.relayNewPost(post, false)
+	}
+	for _, userID := range joined {
+		if member, appErr := p.API.GetChannelMember(channelID, userID); appErr == nil && member != nil {
+			p.UserHasJoinedChannel(nil, member, nil)
+		}
 	}
 }
 
