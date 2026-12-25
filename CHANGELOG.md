@@ -7,7 +7,7 @@ change settings or behaviour, and says so here.
 Adding a version here publishes its release: see [docs/RELEASING.md](docs/RELEASING.md).
 Collect changes under `## [Unreleased]` until then.
 
-## [Unreleased]
+## [0.1.1]
 
 - Fixed: on a homeserver that uses Matrix Authentication Service, the bridge could
   not make its bot or, without mirror mode, the Matrix accounts of Mattermost
