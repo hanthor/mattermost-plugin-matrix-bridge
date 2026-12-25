@@ -11,6 +11,7 @@ import (
 
 // MatrixToMattermostBridge handles syncing FROM Matrix TO Mattermost
 type MatrixToMattermostBridge struct {
+	times roomTimes
 	*BridgeUtils
 }
 
@@ -162,12 +163,14 @@ func (b *MatrixToMattermostBridge) syncMatrixMessageToMattermost(event MatrixEve
 	parts := splitLongMessage(mattermostContent, maxPostRunes)
 	mattermostContent = parts[0]
 
+	createAt := b.times.next(channelID, event.Timestamp, len(parts))
+
 	// Create Mattermost post
 	post := &model.Post{
 		UserId:    mattermostUserID,
 		ChannelId: channelID,
 		Message:   mattermostContent,
-		CreateAt:  event.Timestamp,
+		CreateAt:  createAt,
 		RootId:    rootID,
 		RemoteId:  &b.remoteID, // Attribute to Matrix remote
 		Props:     make(map[string]any),
@@ -200,7 +203,7 @@ func (b *MatrixToMattermostBridge) syncMatrixMessageToMattermost(event MatrixEve
 	for i, part := range parts[1:] {
 		next := &model.Post{
 			UserId: mattermostUserID, ChannelId: channelID, Message: part, RootId: rootID,
-			CreateAt: event.Timestamp + int64(i+1), RemoteId: &b.remoteID,
+			CreateAt: createAt + int64(i+1), RemoteId: &b.remoteID,
 			Props: map[string]any{"from_matrix": true},
 		}
 		if _, appErr := b.API.CreatePost(next); appErr != nil {
@@ -332,7 +335,7 @@ func (b *MatrixToMattermostBridge) syncMatrixFileToMattermost(event MatrixEvent,
 		UserId:    mattermostUserID,
 		ChannelId: channelID,
 		Message:   caption,
-		CreateAt:  event.Timestamp,
+		CreateAt:  b.times.next(channelID, event.Timestamp, 1),
 		RootId:    rootID,
 		RemoteId:  &b.remoteID,
 		FileIds:   []string{uploadedFileInfo.Id},
