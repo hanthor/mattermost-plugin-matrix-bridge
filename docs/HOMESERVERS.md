@@ -36,9 +36,12 @@ Fixed in the test setup, not the bridge:
 - **Outage test** read the room with a start token (`from=s0`) that Tuwunel
   rejects; it now reads back from the end of the room.
 - **Delivery at start.** The homeserver starts before Mattermost does, so its first
-  delivery fails. Tuwunel then waits up to five minutes before trying again, longer
-  than the tests do; the test server's configuration shortens that. On a real
-  server the events arrive too, only later.
+  delivery fails. Tuwunel then waits up to five minutes before trying again, and it
+  remembers that Mattermost's name did not resolve. The test server's configuration
+  shortens the wait and turns off the DNS cache. This can happen on a real server
+  too, for example when Docker Compose starts Tuwunel first: if `/matrix doctor`
+  says the homeserver cannot reach the plugin, restart Tuwunel once Mattermost is
+  up. Events that waited are then delivered.
 - **Moderation test** waited on a sync that matched at once; it now waits on the
   account's membership.
 

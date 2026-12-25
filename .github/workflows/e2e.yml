@@ -115,6 +115,7 @@ jobs:
       - name: Pull the other images
         run: |
           printf '%s\n' "$E2E_MATTERMOST_IMAGE" postgres:16-alpine axllent/mailpit:v1.27 ghcr.io/dexidp/dex:v2.41.1 \
+            "$(sed -n 's/^const defaultCallsOffloaderImage = "\(.*\)"/\1/p' e2e/calls_plugin_test.go)" \
             ghcr.io/element-hq/matrix-authentication-service@sha256:494c67f08ee8344368f4ed336611dea02b26c4e058bf37a212d090d50b612659 \
             ghcr.io/element-hq/synapse@sha256:1909bcc07d4180945464712a7f4d4bb6f644c4c1774d026d77cdadc196b91eb8 \
             | xargs -P 4 -n 1 docker pull -q
