@@ -73,7 +73,8 @@ type callPostLock struct {
 	refs int
 }
 
-// lockCallPost serializes work on one call post and returns the unlock.
+// lockCallPost serializes work on one call, by its post or its record's key, and
+// returns the unlock.
 func lockCallPost(postID string) func() {
 	callPostLocksMu.Lock()
 	l := callPostLocks[postID]
@@ -351,6 +352,9 @@ type callMember struct {
 	// Expires is a unix time in milliseconds after which the membership no
 	// longer counts, or 0 for none.
 	Expires int64 `json:"expires,omitempty"`
+	// Type is the type of the state event that says so. Empty for one-to-one
+	// calls, which have none.
+	Type string `json:"type,omitempty"`
 }
 
 // matrixCallRecord is the state of a call in a Matrix room.
@@ -409,6 +413,7 @@ func (p *Plugin) handleMatrixCallEvent(event MatrixEvent, channelID string) erro
 	if cfg.callsMode() == callsModeOff || event.StateKey == nil || p.matrixToMattermostBridge == nil {
 		return nil
 	}
+	defer lockCallPost(matrixCallKeyPrefix + event.RoomID)()
 
 	var rec matrixCallRecord
 	known := loadJSON(p.kvstore, matrixCallKeyPrefix+event.RoomID, &rec)
@@ -420,7 +425,7 @@ func (p *Plugin) handleMatrixCallEvent(event MatrixEvent, channelID string) erro
 	}
 
 	if len(event.Content) > 0 {
-		member := callMember{User: event.Sender}
+		member := callMember{User: event.Sender, Type: event.Type}
 		if expires, ok := event.Content["expires"].(float64); ok && expires > 0 {
 			member.Expires = event.Timestamp + int64(expires)
 		}
@@ -455,6 +460,7 @@ func (p *Plugin) handleLegacyCallEvent(event MatrixEvent, channelID string) erro
 	if cfg.callsMode() == callsModeOff || p.matrixToMattermostBridge == nil {
 		return nil
 	}
+	defer lockCallPost(matrixCallKeyPrefix + event.RoomID)()
 	var rec matrixCallRecord
 	known := loadJSON(p.kvstore, matrixCallKeyPrefix+event.RoomID, &rec)
 	if !known || rec.Ended {
@@ -618,6 +624,24 @@ func (p *Plugin) refreshMatrixCallCard(rec *matrixCallRecord) error {
 	return storeJSON(p.kvstore, matrixCallKeyPrefix+rec.RoomID, rec)
 }
 
+// everybodyLeft asks the homeserver whether a call is over although the bridge has
+// not handled the last person's leaving yet. When in doubt the call goes on.
+func (p *Plugin) everybodyLeft(rec *matrixCallRecord) bool {
+	if len(rec.Members) == 0 {
+		return false
+	}
+	for stateKey, member := range rec.Members {
+		if member.Type == "" {
+			return false // a one-to-one call keeps no state in the room
+		}
+		content, err := p.matrixClient.GetRoomStateContentWithKey(rec.RoomID, member.Type, stateKey)
+		if err != nil || len(content) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *Plugin) endMatrixCallCard(rec *matrixCallRecord, nowMs int64) error {
 	post, appErr := p.API.GetPost(rec.PostID)
 	if appErr != nil {
@@ -656,23 +680,28 @@ func (p *Plugin) sweepCalls() {
 			return
 		}
 		for _, key := range keys {
-			var rec matrixCallRecord
-			if !loadJSON(p.kvstore, key, &rec) || rec.Ended || rec.PostID == "" {
-				continue
-			}
-			rec.prune(now)
-			abandoned := len(rec.Members) == 0 && (rec.SeenMembers || now-rec.StartedAt > callUnjoinedTimeout.Milliseconds())
-			stale := rec.LastEvent > 0 && now-rec.LastEvent > callStaleAfter.Milliseconds() && !rec.ByBridge
-			if abandoned || stale {
-				rec.Members = map[string]callMember{}
-				rec.SeenMembers = true
-				if err := p.endMatrixCallCard(&rec, now); err != nil {
-					p.logger.LogWarn("Failed to end an abandoned call", "error", err, "room_id", rec.RoomID)
-				}
-			}
+			p.sweepCall(key, now)
 		}
 		if len(keys) < 100 {
 			return
+		}
+	}
+}
+
+func (p *Plugin) sweepCall(key string, now int64) {
+	defer lockCallPost(key)()
+	var rec matrixCallRecord
+	if !loadJSON(p.kvstore, key, &rec) || rec.Ended || rec.PostID == "" {
+		return
+	}
+	rec.prune(now)
+	abandoned := len(rec.Members) == 0 && (rec.SeenMembers || now-rec.StartedAt > callUnjoinedTimeout.Milliseconds())
+	stale := rec.LastEvent > 0 && now-rec.LastEvent > callStaleAfter.Milliseconds() && !rec.ByBridge
+	if abandoned || stale {
+		rec.Members = map[string]callMember{}
+		rec.SeenMembers = true
+		if err := p.endMatrixCallCard(&rec, now); err != nil {
+			p.logger.LogWarn("Failed to end an abandoned call", "error", err, "room_id", rec.RoomID)
 		}
 	}
 }
@@ -827,8 +856,16 @@ func (p *Plugin) StartCall(mattermostUserID, channelID, title string) (joinURL, 
 		}
 	}
 
+	defer lockCallPost(matrixCallKeyPrefix + roomID)()
 	var existing matrixCallRecord
-	if loadJSON(p.kvstore, matrixCallKeyPrefix+roomID, &existing) && !existing.Ended && existing.PostID != "" && existing.JoinURL != "" {
+	running := loadJSON(p.kvstore, matrixCallKeyPrefix+roomID, &existing) && !existing.Ended && existing.PostID != ""
+	if running && p.everybodyLeft(&existing) {
+		if err := p.endMatrixCallCard(&existing, time.Now().UnixMilli()); err != nil {
+			return "", "", err
+		}
+		running = false
+	}
+	if running && existing.JoinURL != "" {
 		if existing.JoinTemplate == "" {
 			return existing.JoinURL, "", nil
 		}

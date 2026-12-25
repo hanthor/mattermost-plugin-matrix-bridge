@@ -14,6 +14,8 @@ Collect changes under `## [Unreleased]` until then.
   users.
 - Fixed: someone who joined a new channel while its Matrix room was still being
   created did not get into the room until they wrote something.
+- Fixed: `/matrix call` right after everybody left a call in Matrix pointed to the
+  old call and announced nothing. It now starts a new one.
 - One company login for Mattermost and Matrix is now tested from start to finish.
   Mattermost 12.1 offers it without a license; the guide said otherwise.
 
