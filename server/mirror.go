@@ -415,6 +415,12 @@ func (b *MattermostToMatrixBridge) registerMirrorAccount(store *mirrorStore, use
 // openIDService is the Mattermost auth service name for generic OpenID Connect.
 const openIDService = "openid"
 
+// hasOpenIDSubject reports whether the person signs in to Mattermost with
+// OpenID Connect, and so is known to that provider.
+func hasOpenIDSubject(user *model.User) bool {
+	return user.AuthService == openIDService && user.AuthData != nil && *user.AuthData != ""
+}
+
 // provisionMAS tells Matrix Authentication Service about a mirror account and,
 // when Mattermost signs the person in with the same OpenID Connect provider as
 // MAS, links the account to their identity there. It is best effort and safe
@@ -437,7 +443,14 @@ func (b *MattermostToMatrixBridge) provisionMAS(user *model.User, acct *mirrorAc
 		}
 		acct.MASUserID, changed = id, true
 	}
-	hasSubject := user.AuthService == openIDService && user.AuthData != nil && *user.AuthData != ""
+	if !hasOpenIDSubject(user) && cfg.MASUpstreamProviderID != "" {
+		// Mattermost goes on serving the old copy of an account that moved to
+		// OpenID Connect from its cache. Looking it up by name reads the database.
+		if fresh, appErr := b.API.GetUserByUsername(user.Username); appErr == nil && fresh != nil && fresh.Id == user.Id {
+			user = fresh
+		}
+	}
+	hasSubject := hasOpenIDSubject(user)
 	// Without a subject from a shared provider the only login that can lead to
 	// this account is Mattermost's own (docs/MAS_SETUP.md, Mattermost as the
 	// provider). With any other provider nobody has this subject.

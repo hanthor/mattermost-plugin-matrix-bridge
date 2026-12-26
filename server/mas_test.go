@@ -186,3 +186,25 @@ func TestClaimWithMASSetsNoPasswordAndStillClaims(t *testing.T) {
 	assert.True(t, acct.Claimed)
 	assert.True(t, acct.MASLinked)
 }
+
+func TestAMoveToOpenIDIsSeenWhileMattermostServesTheOldCopy(t *testing.T) {
+	hs := newFakeSynapse(t)
+	masServer := newFakeMASServer(t)
+	bob := &model.User{Id: "mm-bob", Username: "bob"}
+	p, api := newMirrorTestBridge(t, hs, bob)
+	withMAS(p, masServer)
+	_, err := p.mattermostToMatrixBridge.ensureAccount("mm-bob")
+	require.NoError(t, err)
+
+	// Bob moves to the company login. GetUser still answers from the cache.
+	api.ExpectedCalls = filterCalls(api.ExpectedCalls, "GetUserByUsername")
+	api.On("GetUserByUsername", "bob").Return(oidcUser("mm-bob", "bob", "idp-subject-bob"), nil)
+	_, err = p.mattermostToMatrixBridge.ensureAccount("mm-bob")
+	require.NoError(t, err)
+
+	_, links := masServer.snapshot()
+	require.Len(t, links, 2)
+	assert.Equal(t, "idp-subject-bob", links[1]["subject"])
+	acct, _ := newMirrorStore(p.kvstore).Account("mm-bob")
+	assert.True(t, acct.MASLinked)
+}

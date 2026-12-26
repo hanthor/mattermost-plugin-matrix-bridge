@@ -17,6 +17,8 @@ Collect changes under `## [Unreleased]` until then.
   undelivered ones could, rarely, be sent twice.
 - Fixed: with encryption on, two encryption updates at the same moment could
   crash the plugin.
+- Fixed: after someone moved from a password to the company login in Mattermost,
+  the bridge could take a while to connect that login to their Matrix account.
 
 ## [0.1.1]
 
