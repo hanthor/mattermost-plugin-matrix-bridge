@@ -69,11 +69,22 @@ answers the transaction with 503 and the homeserver sends it again.
 **Mattermost → Matrix.** Posts, edits, deletes and reactions are written to the
 key-value store before they are sent and removed when Matrix has them. They go
 through the same queue, one lane per channel, so a channel's changes arrive in
-the order they were made. Up to 20,000 changes can wait in memory, over all
-channels; only beyond that can a change arrive after newer ones. While the homeserver is down an entry waits and is
-tried again with a growing delay (5 s, 10 s … up to 5 minutes) by a pass that
-runs every 15 seconds; entries older than a day are set aside. A message that
-had to wait carries the time it was finally sent.
+the order they were made.
+
+- *The homeserver is down:* changes wait in line, new ones behind older ones.
+  Every 15 seconds the bridge asks the homeserver whether it is back
+  (`/_matrix/client/versions`) and, once it answers, sends each channel's line
+  oldest first. After 45 seconds the author of a waiting message is told
+  privately. Changes older than a day are set aside.
+- *The homeserver is up but fails on a change* (overload, internal error): the
+  channel waits for that change for up to three more tries, 10 to 40 seconds
+  apart, then goes on without it.
+- *Matrix refuses a change* (no permission, for example): the channel goes on
+  at once.
+
+A change the channel went on without is tried again on its own with a growing
+delay (up to 5 minutes) for a day, so it can arrive after newer ones. A message
+that had to wait carries the time it was finally sent.
 
 **Set-aside changes.** `/matrix status` shows how many there are, `/matrix
 retry` (system administrators) queues them again, and the metrics

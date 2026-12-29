@@ -59,14 +59,7 @@ func TestAPostSentWhileTheHomeserverIsDownIsKeptAndSentLater(t *testing.T) {
 
 	// The homeserver comes back; the background pass sends it.
 	hs.setDown(false)
-	keys, _ := p.kvstore.ListKeysWithPrefix(0, 10, outboxKeyPrefix)
-	data, _ := p.kvstore.Get(keys[0])
-	var e outboxEntry
-	require.NoError(t, json.Unmarshal(data, &e))
-	e.NextAt = 0
-	out, _ := json.Marshal(e)
-	require.NoError(t, p.kvstore.Set(keys[0], out))
-
+	dueNow(p)
 	p.drainOutbox(false)
 
 	require.Eventually(t, func() bool { return len(hs.messages()) == 1 }, 3*time.Second, 10*time.Millisecond)

@@ -3,7 +3,6 @@ package matrix
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 
@@ -32,7 +31,7 @@ func (c *Client) sendJSONAsUser(method, path string, body any, userID string) er
 	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("matrix API error: %d %s", resp.StatusCode, string(data))
+		return parseMatrixError(resp.StatusCode, data)
 	}
 	return nil
 }

@@ -435,7 +435,7 @@ func (c *Client) RegisterUserWithASToken(username, password string) (*RegisterRe
 				}
 			}
 		}
-		return nil, errors.Errorf("registration failed: HTTP %d - %s", resp.StatusCode, string(bodyBytes))
+		return nil, errors.Wrap(parseMatrixError(resp.StatusCode, bodyBytes), "registration failed")
 	}
 
 	var response RegisterResponse
@@ -482,7 +482,7 @@ func (c *Client) SetUserDisplayName(userID, displayName string) error {
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return errors.Errorf("failed to set display name: HTTP %d - %s", resp.StatusCode, string(bodyBytes))
+		return errors.Wrap(parseMatrixError(resp.StatusCode, bodyBytes), "failed to set display name")
 	}
 
 	return nil
@@ -524,7 +524,7 @@ func (c *Client) SetUserAvatar(userID, avatarURL string) error {
 
 	if resp.StatusCode != http.StatusOK {
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		return errors.Errorf("failed to set avatar: HTTP %d - %s", resp.StatusCode, string(bodyBytes))
+		return errors.Wrap(parseMatrixError(resp.StatusCode, bodyBytes), "failed to set avatar")
 	}
 
 	return nil

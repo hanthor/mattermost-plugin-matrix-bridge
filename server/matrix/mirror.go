@@ -155,7 +155,7 @@ func (c *Client) RegisterMirrorUser(localpart, password string) (userID string, 
 		}
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return "", false, errors.Errorf("registration failed: HTTP %d - %s", resp.StatusCode, string(body))
+		return "", false, errors.Wrap(parseMatrixError(resp.StatusCode, body), "registration failed")
 	}
 
 	var out struct {

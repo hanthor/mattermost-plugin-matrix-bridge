@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -177,20 +178,34 @@ func TestMattermostChangesSurviveAHomeserverOutage(t *testing.T) {
 	aliceID, aliceToken := alice.UserID, alice.AccessToken
 
 	h.Deployment.StopServer(t, HSName)
-	for _, text := range []string{"first post during the outage", "second post during the outage"} {
-		_, _, err := carolClient.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: text})
+	// People keep writing for a while, so that the first messages have been
+	// tried more often than the last.
+	var want []string
+	post := func(text string) *model.Post {
+		created, _, err := carolClient.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: text})
 		require.NoError(t, err, "Mattermost itself keeps working while Matrix is down")
-		time.Sleep(time.Second)
+		want = append(want, text)
+		return created
 	}
-	time.Sleep(5 * time.Second)
+	for i := range 12 {
+		post(fmt.Sprintf("post %02d during the outage", i))
+		time.Sleep(3 * time.Second)
+	}
+	regretted, _, err := carolClient.CreatePost(ctx, &model.Post{ChannelId: channel.Id, Message: "deleted during the outage"})
+	require.NoError(t, err)
+	_, err = carolClient.DeletePost(ctx, regretted.Id)
+	require.NoError(t, err)
 	h.Deployment.StartServer(t, HSName)
+	for i := range 5 {
+		post(fmt.Sprintf("post %02d after the outage", i))
+	}
 
 	// The homeserver is on a new port now; Alice's session is the same.
 	back := h.Deployment.UnauthenticatedClient(t, HSName)
 	back.UserID, back.AccessToken = aliceID, aliceToken
 
 	var order []string
-	WaitFor(t, 3*time.Minute, "both posts to reach the room", func() bool {
+	WaitFor(t, 3*time.Minute, "every post to reach the room", func() bool {
 		res := back.Do(t, http.MethodGet, []string{"_matrix", "client", "v3", "rooms", roomID, "messages"},
 			client.WithQueries(url.Values{"dir": {"b"}, "limit": {"100"}}))
 		defer func() { _ = res.Body.Close() }()
@@ -209,8 +224,8 @@ func TestMattermostChangesSurviveAHomeserverOutage(t *testing.T) {
 		for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
 			order[i], order[j] = order[j], order[i]
 		}
-		return len(order) >= 2
+		return len(order) >= len(want)
 	})
-	assert.Equal(t, []string{"first post during the outage", "second post during the outage"}, order)
-	capabilities.Verify(t, "ops.outbox", len(order) == 2)
+	assert.Equal(t, want, order)
+	capabilities.Verify(t, "ops.outbox", slices.Equal(want, order))
 }

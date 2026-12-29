@@ -49,6 +49,39 @@ func parseMatrixError(statusCode int, body []byte) *Error {
 	return &mErr
 }
 
+// IsTemporary tells whether a request failed for a reason that passes by
+// itself: the homeserver could not be reached, or it said it is overloaded or
+// broken at the moment. A refusal (no permission, bad request) is not.
+func IsTemporary(err error) bool {
+	var matrixErr *Error
+	if errors.As(err, &matrixErr) {
+		return isRetriableStatusCode(matrixErr.StatusCode)
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
+}
+
+// IsRefusal tells whether the homeserver answered and said no, so that trying
+// again soon would not help.
+func IsRefusal(err error) bool {
+	var matrixErr *Error
+	return errors.As(err, &matrixErr) && matrixErr.StatusCode >= 400 && !isRetriableStatusCode(matrixErr.StatusCode)
+}
+
+// Answers tells whether the homeserver can be reached and is up.
+func (c *Client) Answers(ctx context.Context) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.serverURL+"/_matrix/client/versions", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
 // isForbiddenJoinError checks if an error indicates a forbidden join attempt
 func isForbiddenJoinError(err error) bool {
 	var matrixErr *Error
@@ -540,7 +573,7 @@ func (c *Client) makeMatrixRequest(method, endpoint string, data any, token stri
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("matrix API error: %d %s", resp.StatusCode, string(responseBody))
+		return nil, parseMatrixError(resp.StatusCode, responseBody)
 	}
 
 	if len(responseBody) == 0 {
