@@ -7,7 +7,7 @@ change settings or behaviour, and says so here.
 Adding a version here publishes its release: see [docs/RELEASING.md](docs/RELEASING.md).
 Collect changes under `## [Unreleased]` until then.
 
-## [Unreleased]
+## [0.1.3]
 
 - Fixed: messages written in Mattermost while the Matrix server was down could
   reach Matrix in the wrong order once it was back. They now arrive in order,
