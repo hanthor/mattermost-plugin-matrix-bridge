@@ -13,8 +13,8 @@ behave as described here.
 Regenerate them with `make walkthrough` (Docker, Node.js and a Playwright
 Chromium required), or let the
 [walkthrough workflow](../.github/workflows/walkthrough.yml) do it: it runs on
-every push to `master`, weekly, and on demand, and opens a pull request when
-the images change.
+every push to `master` as a check, and opens a pull request with new images once
+a week (or when started by hand).
 
 - [Part 1: setup](#part-1-setup)
   - [Mattermost side](#mattermost-side)
@@ -320,7 +320,7 @@ ghost-mode deployment onto mirror accounts (see
 | [`e2e/walkthrough_test.go`](../e2e/walkthrough_test.go) | Gated on `E2E_WALKTHROUGH=1`. Deploys the stack with the shared harness, starts an Element Web container pointed at the Complement homeserver, writes the redacted registration file, and spawns the Playwright script with the URLs and credentials in `WALKTHROUGH_SCENARIO`. Fails if any step in the manifest failed. |
 | [`e2e/walkthrough/walkthrough.mjs`](../e2e/walkthrough/walkthrough.mjs) | Creates the demo people (names and the stock portraits in `e2e/walkthrough/avatars/`), then drives Mattermost with [`@mattermost/playwright-lib`](https://www.npmjs.com/package/@mattermost/playwright-lib), Mattermost's own Playwright page objects (API login, `ChannelsPage`, `SystemConsolePage`), and captures a screenshot per step. Actions that are not what a picture is about go through the REST APIs so the images stay stable across UI releases. Writes `manifest.json` with the captions. |
 | [`e2e/walkthrough/element.mjs`](../e2e/walkthrough/element.mjs) | Element helpers mirrored from [element-web's Playwright suite](https://github.com/element-hq/element-web/tree/develop/apps/web/playwright): credential injection, toast handling, composer, member list and timeline selectors. |
-| [`.github/workflows/walkthrough.yml`](../.github/workflows/walkthrough.yml) | Runs the test in CI, uploads the images (and, on failure, per-step debug screenshots) as artifacts, and on `master` opens a pull request with the refreshed images. |
+| [`.github/workflows/walkthrough.yml`](../.github/workflows/walkthrough.yml) | Runs the test in CI, uploads the images (and, on failure, per-step debug screenshots) as artifacts, and once a week opens a pull request with the refreshed images. |
 
 `TestWalkthroughMirror` runs the same script against a mirror mode
 deployment and writes to `docs/walkthrough/mirror/`.
