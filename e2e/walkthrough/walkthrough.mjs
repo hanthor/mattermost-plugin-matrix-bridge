@@ -129,6 +129,89 @@ async function matrixUpload(data, filename, token = scenario.alice.token, conten
     return res.content_uri;
 }
 
+// ---------- README pictures: one message, seen on both sides ----------
+
+/** The width a message may take in a README picture, as in a narrow window. */
+const cropWidth = 460;
+
+/** The Mattermost post with this text, or its attachment or card. */
+const mmMessage = (session, text) => session.page.locator('[data-testid="channel_view"] .post', {hasText: text}).last();
+
+/** The Element message with this text. */
+const elementMessage = (session, text) => session.page.locator('.mx_RoomView_timeline .mx_EventTile', {hasText: text}).last();
+
+/**
+ * Cuts one message out of an app: from its avatar to the end of what it shows,
+ * without the empty space beside it, hover toolbars, link previews or confetti.
+ */
+async function crop(session, message) {
+    const page = session.page;
+    await message.waitFor({timeout: 60_000});
+    await page.mouse.move(0, 0);
+    const style = await page.addStyleTag({content: `
+        [data-testid="channel_view"] .post__content { max-width: ${cropWidth}px !important; }
+        .mx_RoomView_timeline .mx_EventTile { max-width: ${cropWidth + 90}px !important; }
+        canvas, .mx_LinkPreviewGroup, .mx_ReadReceiptGroup, .mx_EventTile_msgOption, .mx_MessageActionBar,
+        .post-menu, .mx_ReactionsRow_addReactionButton { display: none !important; }`});
+    try {
+        await message.scrollIntoViewIfNeeded();
+        await sleep(1000);
+        const clip = await message.evaluate((el) => {
+            let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+            const add = (r) => {
+                if (r.width > 1 && r.height > 1) {
+                    left = Math.min(left, r.left);
+                    top = Math.min(top, r.top);
+                    right = Math.max(right, r.right);
+                    bottom = Math.max(bottom, r.bottom);
+                }
+            };
+            const seen = (node) => node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            while (walker.nextNode()) {
+                if (walker.currentNode.textContent.trim() && seen(walker.currentNode.parentElement)) {
+                    const range = document.createRange();
+                    range.selectNodeContents(walker.currentNode);
+                    [...range.getClientRects()].forEach(add);
+                }
+            }
+            [...el.querySelectorAll('img, button, .matrix-call-card, .Reaction')].filter(seen).forEach((n) => add(n.getBoundingClientRect()));
+            return {x: left, y: top, width: right - left, height: bottom - top};
+        });
+        const margin = 8;
+        return await page.screenshot({clip: {
+            x: Math.max(0, clip.x - margin), y: Math.max(0, clip.y - margin),
+            width: clip.width + (2 * margin), height: clip.height + (2 * margin),
+        }});
+    } finally {
+        await style.evaluate((node) => node.remove());
+    }
+}
+
+/** Puts a message as Mattermost and as Element show it side by side, with an arrow for the way it went. */
+async function pair(slug, direction, mattermost, element, caption) {
+    const arrows = {right: 'M4 20h84M70 6l20 14-20 14', left: 'M92 20H8M26 6L6 20l20 14', both: 'M8 20h80M24 6L6 20l18 14M72 6l18 14-18 14'};
+    const side = (name, png) => `<div class="side"><h1>${name}</h1><div class="card"><img src="data:image/png;base64,${png.toString('base64')}"></div></div>`;
+    const context = await browser.newContext({viewport: {width: 1160, height: 800}, deviceScaleFactor: 2});
+    const page = await context.newPage();
+    await page.setContent(`<!doctype html><style>
+        body { margin: 0; font-family: Inter, "Open Sans", Helvetica, Arial, sans-serif; }
+        #pair { display: flex; padding: 20px; background: #f3f5f8; }
+        .side { width: 500px; display: flex; flex-direction: column; }
+        h1 { margin: 0 0 8px 2px; font-size: 14px; font-weight: 600; color: #5b6472; }
+        .card { box-sizing: border-box; flex: 1; display: flex; align-items: center; padding: 8px; background: #fff; border: 1px solid #d9dee6; border-radius: 10px; }
+        img { zoom: .5; max-width: 964px; }
+        svg { flex: 1; align-self: center; margin: 24px 12px 0; }
+      </style><div id="pair">${side('Mattermost', mattermost)}
+        <svg viewBox="0 0 96 40" fill="none" stroke="#1c58d9" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="${arrows[direction]}"/></svg>
+        ${side('Element', element)}</div>`);
+    await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth));
+    await page.locator('#pair').screenshot({path: join(scenario.outDir, `${slug}.png`)});
+    await context.close();
+    manifest.steps.push({file: `${slug}.png`, caption});
+    console.log(`📸 ${slug}.png — ${caption}`);
+}
+
 const localpart = (userID) => userID.slice(1).split(':')[0];
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -405,12 +488,20 @@ await step('feature: formatted message to matrix', async () => {
     await alice.app.viewRoomById(roomID);
     await alice.app.waitForMessage('Everything posted here is mirrored');
     await shot(alice.page, 'feature-element-message', 'The same message in Element, sent by Ada\'s ghost user with her name and avatar, formatting intact.');
+    await pair('readme-message', 'right',
+        await crop(ada, mmMessage(ada, 'Everything posted here is mirrored')),
+        await crop(alice, elementMessage(alice, 'Everything posted here is mirrored')),
+        'A formatted message from Mattermost, in Element.');
 });
 
 await step('feature: formatted message to mattermost', async () => {
     await alice.app.sendMessage('Hello from **Matrix**! Replies, edits, reactions and files all flow back the other way. 🎉');
     await ada.waitForText('Hello from');
     await shot(ada.page, 'feature-mm-message-from-matrix', 'Alice\'s reply arrives in Mattermost as a remote user with her Matrix display name and avatar.');
+    await pair('readme-reply', 'left',
+        await crop(ada, mmMessage(ada, 'flow back the other way')),
+        await crop(alice, elementMessage(alice, 'flow back the other way')),
+        'A message from Element, in Mattermost.');
 });
 
 await step('feature: threads', async () => {
@@ -465,6 +556,10 @@ await step('feature: reactions', async () => {
     await alice.page.locator('.mx_ReactionsRow').first().waitFor({timeout: 60_000});
     await sleep(1000);
     await shot(alice.page, 'feature-element-reactions', 'The same reactions in Element.');
+    await pair('readme-reactions', 'both',
+        await crop(ada, mmMessage(ada, 'Everything posted here is mirrored')),
+        await crop(alice, elementMessage(alice, 'Everything posted here is mirrored')),
+        'Edits, reactions and thread replies from both sides on one message.');
 });
 
 await step('feature: mentions', async () => {
@@ -500,6 +595,10 @@ await step('feature: attachments', async () => {
     await ada.page.waitForFunction(() => document.querySelectorAll('[data-testid="channel_view"] .single-image-view__toggle, [data-testid="channel_view"] .image-loaded').length >= 2, null, {timeout: 60_000});
     await sleep(2000);
     await shot(ada.page, 'feature-mm-attachment', 'An image sent from Element shows up as a file attachment in Mattermost.');
+    await pair('readme-picture', 'left',
+        await crop(ada, ada.page.locator('[data-testid="channel_view"] .post').last()),
+        await crop(alice, alice.page.locator('.mx_RoomView_timeline .mx_EventTile').last()),
+        'A picture sent from Element, in Mattermost.');
 });
 
 await step('feature: typing', async () => {
@@ -591,6 +690,10 @@ await step('feature: calls', async () => {
     await alice.app.viewRoomById(roomID);
     await alice.app.waitForMessage('started a call: Weekly sync');
     await shot(alice.page, 'feature-element-call-join', 'The same call in Element: an announcement with the join link, and a widget in the room.');
+    await pair('readme-call', 'right',
+        await crop(ada, mmMessage(ada, 'Weekly sync')),
+        await crop(alice, elementMessage(alice, 'started a call: Weekly sync')),
+        'A call started in Mattermost, announced in Element with a link to join.');
 });
 
 await step('feature: bridge panel', async () => {

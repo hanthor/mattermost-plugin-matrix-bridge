@@ -11,23 +11,31 @@ Matrix users appear in Mattermost as remote users with their names and avatars.
 
 ## See it in action
 
-The same conversation in Mattermost and in Element, with messages, threads,
-reactions, calls and avatars flowing both ways, and mirror mode for moving
-to Matrix. These screenshots are regenerated
-from the current code by the [walkthrough](docs/WALKTHROUGH.md), which also
-covers setup on both sides step by step.
+The same messages as people see them in Mattermost and in Element; the arrow
+shows which way each one went.
 
-| Mattermost | Element |
-| --- | --- |
-| ![Reactions from both networks on one post, in Mattermost](docs/walkthrough/feature-mm-reactions.png) | ![The same post and reactions in Element](docs/walkthrough/feature-element-reactions.png) |
-| ![Alice's Matrix message in Mattermost](docs/walkthrough/feature-mm-message-from-matrix.png) | ![Carol's Mattermost message sent from her own Matrix account](docs/walkthrough/feature-element-double-puppet.png) |
-| ![A call started from Matrix, shown as a card in Mattermost](docs/walkthrough/feature-mm-call-card.png) | ![A Mattermost call announced in Element](docs/walkthrough/feature-element-call-notice.png) |
-| ![The Matrix bridge panel in Mattermost](docs/walkthrough/feature-mm-panel.png) | ![Claiming a Matrix account from the panel](docs/walkthrough/mirror/mirror-mm-panel-claimed.png) |
-| ![Mirror mode: Carol claims her Matrix account](docs/walkthrough/mirror/mirror-mm-claim.png) | ![Mirror mode: mirrored people are real Matrix accounts](docs/walkthrough/mirror/mirror-element-members.png) |
+**Messages**, with formatting, names and avatars:
+
+![Ada's formatted message in Mattermost, and the same message in Element](docs/walkthrough/readme-message.png)
+
+![Alice's message in Element, and the same message in Mattermost](docs/walkthrough/readme-reply.png)
+
+**Edits, reactions and threads**, from both sides on one message:
+
+![An edited message with reactions and thread replies from both sides, in Mattermost and in Element](docs/walkthrough/readme-reactions.png)
+
+**Pictures and files**:
+
+![A picture sent from Element, and the same picture in Mattermost](docs/walkthrough/readme-picture.png)
+
+**Calls** both sides can join:
+
+![A call started in Mattermost, and its announcement in Element](docs/walkthrough/readme-call.png)
 
 Setting it up takes a plugin upload, one settings page and one file on the
-homeserver; the full tour, from install to identity linking, is in
-[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md).
+homeserver. The [walkthrough](docs/WALKTHROUGH.md) shows it step by step, with
+the bridge panel, identity linking and mirror mode for moving to Matrix. All
+pictures are taken from the running code.
 
 ## What is bridged
 
