@@ -1,5 +1,5 @@
 {
-  "generatedAtUTC": "2026-12-28T06:44:24Z",
+  "generatedAtUTC": "2026-12-29T17:24:50Z",
   "steps": [
     {
       "file": "setup-mm-plugin-management.png",
@@ -46,8 +46,16 @@
       "caption": "The same message in Element, sent by Ada's ghost user with her name and avatar, formatting intact."
     },
     {
+      "file": "readme-message.png",
+      "caption": "A formatted message from Mattermost, in Element."
+    },
+    {
       "file": "feature-mm-message-from-matrix.png",
       "caption": "Alice's reply arrives in Mattermost as a remote user with her Matrix display name and avatar."
+    },
+    {
+      "file": "readme-reply.png",
+      "caption": "A message from Element, in Mattermost."
     },
     {
       "file": "feature-mm-thread.png",
@@ -74,6 +82,10 @@
       "caption": "The same reactions in Element."
     },
     {
+      "file": "readme-reactions.png",
+      "caption": "Edits, reactions and thread replies from both sides on one message."
+    },
+    {
       "file": "feature-mm-mention.png",
       "caption": "Alice mentions Carol's ghost in Element; Mattermost renders it as an @carol mention."
     },
@@ -88,6 +100,10 @@
     {
       "file": "feature-mm-attachment.png",
       "caption": "An image sent from Element shows up as a file attachment in Mattermost."
+    },
+    {
+      "file": "readme-picture.png",
+      "caption": "A picture sent from Element, in Mattermost."
     },
     {
       "file": "feature-mm-typing.png",
@@ -136,6 +152,10 @@
     {
       "file": "feature-element-call-join.png",
       "caption": "The same call in Element: an announcement with the join link, and a widget in the room."
+    },
+    {
+      "file": "readme-call.png",
+      "caption": "A call started in Mattermost, announced in Element with a link to join."
     },
     {
       "file": "feature-mm-panel.png",
