@@ -151,7 +151,7 @@ async function crop(session, message) {
     const style = await page.addStyleTag({content: `
         [data-testid="channel_view"] .post__content { max-width: ${cropWidth}px !important; }
         .mx_RoomView_timeline .mx_EventTile { max-width: ${cropWidth + 90}px !important; }
-        canvas, .mx_LinkPreviewGroup, .mx_ReadReceiptGroup, .mx_EventTile_msgOption, .mx_MessageActionBar,
+        canvas, .mx_TextualBody_urlPreviews, .mx_ReadReceiptGroup, .mx_EventTile_msgOption, .mx_MessageActionBar,
         .post-menu, .mx_ReactionsRow_addReactionButton { display: none !important; }`});
     try {
         await message.scrollIntoViewIfNeeded();
