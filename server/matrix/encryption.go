@@ -147,7 +147,7 @@ func (c *Client) IsRoomEncrypted(roomID string) (bool, error) {
 		c.cryptoState().rooms.set(roomID, false)
 		return false, nil
 	default:
-		return false, errors.Errorf("could not read the room's encryption state: status %d", resp.StatusCode)
+		return false, errors.Wrap(&Error{StatusCode: resp.StatusCode, ErrCode: "UNKNOWN"}, "could not read the room's encryption state")
 	}
 }
 

@@ -4,21 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/mattermost/mattermost/server/public/model"
 	"github.com/pkg/errors"
+
+	"github.com/mattermost/mattermost-plugin-matrix-bridge/server/matrix"
 )
 
 // Delivery from Mattermost to Matrix mirrors the inbound journal: what a
 // person did in Mattermost (post, edit, delete, react) is written to the
 // key-value store before it is sent and removed once the homeserver has it.
 // Sends go through the event queue, one lane per channel, so a channel's
-// changes reach the room in the order they were made. When the homeserver is
-// down the entry stays; a background pass sends it again later with a growing
-// delay, and after a day it is set aside for /matrix retry.
+// changes reach the room in the order they were made. A change that could not be
+// sent waits, and the newer ones of its channel wait behind it (see
+// outbox_waiting.go); after a day it is set aside for /matrix retry.
 
 const (
 	outboxKeyPrefix     = "outbox_"
@@ -41,11 +42,21 @@ type outboxEntry struct {
 	Attempts  int             `json:"attempts"`
 	NextAt    int64           `json:"next_at"`
 	Error     string          `json:"error,omitempty"`
+	// Blocked is how often the change failed for a passing reason while the
+	// homeserver was up.
+	Blocked int `json:"blocked,omitempty"`
+	// Alone marks a change Matrix refused: it is tried again on its own schedule
+	// and newer changes do not wait for it.
+	Alone bool `json:"alone,omitempty"`
+	// waited marks a change that comes out of the waiting line.
+	waited bool
 }
 
 type outboxJob struct {
 	key   string
 	entry outboxEntry
+	// unsaved: the change could not be journaled and exists only in memory.
+	unsaved bool
 }
 
 type outboxState struct {
@@ -55,6 +66,7 @@ type outboxState struct {
 	stop     chan struct{}
 	done     chan struct{}
 	order    outboxOrder
+	waiting  outboxWaiting
 }
 
 func (p *Plugin) nextOutboxKey(at int64, subject string) string {
@@ -83,17 +95,28 @@ func (p *Plugin) sendOutbound(op string, post *model.Post, reaction *model.React
 	// Marked before it is journaled, so the background pass never takes it for
 	// one that was left behind.
 	p.outbox.inflight.Store(job.key, struct{}{})
-	if data, err := json.Marshal(entry); err == nil && len(data) <= inboxMaxBytes && p.kvstore != nil {
-		if err := p.kvstore.Set(job.key, data); err != nil {
-			p.logger.LogWarn("Could not journal an outgoing change", "error", err, "op", op)
-		}
+	if err := p.journalOutbound(job.key, entry); err != nil {
+		job.unsaved = true
+		p.logger.LogWarn("Could not journal an outgoing change", "error", err, "op", op)
 	}
 	p.outbox.order.hold(job, func(due outboxJob) {
 		if err := p.queueOutbound(due); err != nil {
-			// The entry is journaled; the background pass sends it shortly.
-			p.logger.LogWarn("Event queue full; the change stays in the outbox and is sent shortly", "op", due.entry.Op, "channel_id", due.entry.ChannelID)
+			p.logger.LogWarn("Event queue full; the change waits in the outbox and is sent shortly", "op", due.entry.Op, "channel_id", due.entry.ChannelID)
+			p.waitOutbound(due)
 		}
 	})
+}
+
+// journalOutbound writes a change to the key-value store.
+func (p *Plugin) journalOutbound(key string, e outboxEntry) error {
+	data, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	if p.kvstore == nil || len(data) > inboxMaxBytes {
+		return errors.New("the change cannot be stored")
+	}
+	return p.kvstore.Set(key, data)
 }
 
 func (p *Plugin) queueOutbound(job outboxJob) error {
@@ -104,10 +127,14 @@ func (p *Plugin) queueOutbound(job outboxJob) error {
 		Type:    "mattermost-" + job.entry.Op,
 		Payload: job,
 		Execute: func(ctx context.Context) error {
+			if !job.entry.Alone && p.outbox.waiting.mustWait(job.entry.ChannelID) {
+				p.waitOutbound(job)
+				return nil
+			}
 			if err := p.runOutbound(job.entry); err != nil {
 				return err
 			}
-			p.finishOutbound(job.key)
+			p.finishOutbound(job.entry.ChannelID, job.key)
 			return nil
 		},
 	})
@@ -117,12 +144,13 @@ func (p *Plugin) queueOutbound(job outboxJob) error {
 	return err
 }
 
-func (p *Plugin) finishOutbound(key string) {
+func (p *Plugin) finishOutbound(channelID, key string) {
 	// The journal first: the background pass sends an entry that is in the
 	// journal and not in flight, which would send this one twice.
 	if p.kvstore != nil {
 		_ = p.kvstore.Delete(key)
 	}
+	p.outbox.waiting.remove(channelID, key)
 	p.outbox.inflight.Delete(key)
 }
 
@@ -138,7 +166,7 @@ func (p *Plugin) runOutbound(e outboxEntry) error {
 		if post == nil {
 			return nil
 		}
-		if e.Attempts > 0 {
+		if e.Attempts > 0 || e.waited {
 			// The post may have gained its Matrix event ID (the earlier try got
 			// through but its answer was lost) or been deleted since.
 			fresh, appErr := p.API.GetPost(post.Id)
@@ -166,40 +194,56 @@ func (p *Plugin) runOutbound(e outboxEntry) error {
 	return nil
 }
 
-// onOutboundFailed runs when the queue has tried an outgoing change as often
-// as it will for now: it stays in the outbox with a later time.
+// onOutboundFailed runs when an outgoing change was tried as often as it will be
+// for now. It stays in the outbox. When the homeserver is down or has a passing
+// problem, the change keeps its place at the head of its channel; when Matrix
+// refuses it, the channel goes on without it.
 func (p *Plugin) onOutboundFailed(job outboxJob, cause error) {
 	defer p.outbox.inflight.Delete(job.key) // once the entry has its later time
 	e := job.entry
 	e.Attempts++
 	e.Error = cause.Error()
-	delay := time.Duration(5*(1<<min(e.Attempts, 6))) * time.Second
-	if delay > outboxMaxDelay {
-		delay = outboxMaxDelay
-	}
-	e.NextAt = time.Now().Add(delay).Unix()
 
 	if time.Since(time.Unix(e.Created, 0)) > outboxMaxAge {
 		p.setAsideOutbound(job.key, e)
 		return
 	}
-	data, err := json.Marshal(e)
-	if err != nil || len(data) > inboxMaxBytes || p.kvstore == nil {
-		p.logger.LogError("Could not keep an outgoing change for a later retry", "op", e.Op, "error", cause)
+
+	if !e.Alone && !matrix.IsRefusal(cause) && !p.homeserverAnswers() {
+		p.outbox.waiting.setDown(true)
+		e.NextAt = 0 // due as soon as the homeserver is back
+		p.keepWaiting(job, e)
+		p.logger.LogWarn("The Matrix server cannot be reached; changes wait in the outbox", "op", e.Op, "channel_id", e.ChannelID, "error", cause)
 		return
 	}
-	if err := p.kvstore.Set(job.key, data); err != nil {
-		p.logger.LogError("Could not keep an outgoing change for a later retry", "op", e.Op, "error", err)
-		return
+
+	failures := e.Attempts
+	if !e.Alone && matrix.IsTemporary(cause) && e.Blocked < outboxMaxBlocked {
+		e.Blocked++
+		failures = e.Blocked
+	} else {
+		e.Alone = true
 	}
+	delay := min(time.Duration(5*(1<<min(failures, 6)))*time.Second, outboxMaxDelay)
+	e.NextAt = time.Now().Add(delay).Unix()
 	if e.Attempts == outboxTellAuthorAt && e.Op == outboxOpPost && e.Post != nil {
 		p.tellAuthorNotDelivered(e.Post)
 	}
-	p.logger.LogWarn("Could not reach Matrix; the change stays in the outbox", "op", e.Op, "channel_id", e.ChannelID, "attempts", e.Attempts, "retry_in", delay.String(), "error", cause)
+	p.logger.LogWarn("Could not send a change to Matrix; it stays in the outbox", "op", e.Op, "channel_id", e.ChannelID, "attempts", e.Attempts, "retry_in", delay.String(), "holds_up_channel", !e.Alone, "error", cause)
+
+	if !e.Alone {
+		p.keepWaiting(job, e)
+		return
+	}
+	if err := p.journalOutbound(job.key, e); err != nil {
+		p.logger.LogError("Could not keep an outgoing change for a later retry", "op", e.Op, "error", err)
+	}
+	p.outbox.waiting.remove(e.ChannelID, job.key)
 }
 
 // setAsideOutbound moves a change that never got through to the failed list.
 func (p *Plugin) setAsideOutbound(key string, e outboxEntry) {
+	defer p.outbox.waiting.remove(e.ChannelID, key)
 	_ = p.kvstore.Delete(key)
 	if keys, err := p.kvstore.ListKeysWithPrefix(0, outboxFailedMaxKept+1, outboxFailedPrefix); err == nil && len(keys) > outboxFailedMaxKept {
 		p.logger.LogError("Failed-delivery list is full; dropping a change", "op", e.Op, "channel_id", e.ChannelID)
@@ -252,7 +296,7 @@ func (p *Plugin) retryOutboundFailed() int {
 			if json.Unmarshal(data, &e) != nil {
 				continue
 			}
-			e.Created, e.Attempts, e.NextAt, e.Error = time.Now().Unix(), 0, 0, ""
+			e = outboxEntry{Op: e.Op, Post: e.Post, Reaction: e.Reaction, ChannelID: e.ChannelID, Created: time.Now().Unix()}
 			if out, err := json.Marshal(e); err == nil {
 				_ = p.kvstore.Set(outboxKeyPrefix+key[len(outboxFailedPrefix):], out)
 				n++
@@ -268,6 +312,8 @@ func (p *Plugin) retryOutboundFailed() int {
 func (p *Plugin) startOutbox() {
 	p.outbox.stop = make(chan struct{})
 	p.outbox.done = make(chan struct{})
+	// New changes wait until the ones left from before are known.
+	p.outbox.waiting.setLoading(true)
 	go func() {
 		defer close(p.outbox.done)
 		p.drainOutbox(true)
@@ -291,61 +337,6 @@ func (p *Plugin) stopOutbox() {
 	close(p.outbox.stop)
 	<-p.outbox.done
 	p.outbox.stop = nil
-}
-
-// drainOutbox queues entries that are due, oldest first. At start everything
-// is due: nothing is in flight in a fresh process.
-func (p *Plugin) drainOutbox(atStart bool) {
-	if p.kvstore == nil || p.eventQueue == nil {
-		return
-	}
-	now := time.Now().Unix()
-	var due []outboxJob
-	for page := 0; ; page++ {
-		keys, err := p.kvstore.ListKeysWithPrefix(page, 200, outboxKeyPrefix)
-		if err != nil {
-			return
-		}
-		for _, key := range keys {
-			if _, busy := p.outbox.inflight.Load(key); busy {
-				continue
-			}
-			data, err := p.kvstore.Get(key)
-			if err != nil || len(data) == 0 {
-				continue
-			}
-			var e outboxEntry
-			if json.Unmarshal(data, &e) != nil {
-				_ = p.kvstore.Delete(key)
-				continue
-			}
-			if !atStart && e.NextAt > now {
-				continue
-			}
-			if !atStart && e.Attempts == 0 && now-e.Created < int64(inboxReplayAfter/time.Second) {
-				continue // just written; the queue has it
-			}
-			due = append(due, outboxJob{key: key, entry: e})
-		}
-		if len(keys) < 200 {
-			break
-		}
-	}
-	// Keys start with the time they were made, so the list is nearly in order
-	// already; the queue keeps each channel's changes in the order queued.
-	sortOutboxJobs(due)
-	for _, job := range due {
-		if err := p.queueOutbound(job); err != nil {
-			return
-		}
-	}
-	if len(due) > 0 {
-		p.logger.LogInfo("Sending changes from the outbox", "count", len(due))
-	}
-}
-
-func sortOutboxJobs(jobs []outboxJob) {
-	sort.Slice(jobs, func(i, j int) bool { return jobs[i].key < jobs[j].key })
 }
 
 // outboxTellAuthorAt is the failed attempt after which the author is told their

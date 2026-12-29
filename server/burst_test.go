@@ -67,7 +67,7 @@ func TestAChangeThatIsJustDoneIsNotTakenForALeftover(t *testing.T) {
 		}
 	}}
 	p.outbox.inflight.Store("outbox_1", struct{}{})
-	p.finishOutbound("outbox_1")
+	p.finishOutbound("c", "outbox_1")
 	event := MatrixEvent{EventID: "$e", RoomID: "!r:hs"}
 	p.inbox.inflight.Store(inboxKey(inboxKeyPrefix, "$e"), struct{}{})
 	p.completeInbound(event)

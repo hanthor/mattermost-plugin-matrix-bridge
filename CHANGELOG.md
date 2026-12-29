@@ -7,6 +7,15 @@ change settings or behaviour, and says so here.
 Adding a version here publishes its release: see [docs/RELEASING.md](docs/RELEASING.md).
 Collect changes under `## [Unreleased]` until then.
 
+## [0.1.3]
+
+- Fixed: messages written in Mattermost while the Matrix server was down could
+  reach Matrix in the wrong order once it was back. They now arrive in order,
+  within seconds of its return instead of up to five minutes later.
+- Fixed: a message written and deleted while the Matrix server was down could
+  briefly appear in Matrix once it was back. It is no longer sent.
+- A very large burst in one channel keeps its order, however long it is.
+
 ## [0.1.2]
 
 - Fixed: when several hundred messages arrived in one channel or room at once,

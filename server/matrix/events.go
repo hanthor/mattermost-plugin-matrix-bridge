@@ -479,7 +479,7 @@ func (c *Client) sendEventAsUserAt(roomID, eventType string, content any, userID
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("matrix API error: %d %s", resp.StatusCode, string(body))
+		return nil, parseMatrixError(resp.StatusCode, body)
 	}
 
 	var response SendEventResponse
@@ -554,7 +554,7 @@ func (c *Client) sendCustomEventAsUser(roomID, eventType string, content any, us
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("matrix API error: %d %s", resp.StatusCode, string(body))
+		return parseMatrixError(resp.StatusCode, body)
 	}
 
 	return nil

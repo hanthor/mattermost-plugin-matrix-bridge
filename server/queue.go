@@ -48,8 +48,8 @@ type EventQueue struct {
 }
 
 // eventQueueCapacity is how many changes may wait in memory, over all channels
-// together. A change that does not fit is journaled and sent by a background
-// pass, possibly after newer ones, so this is far above any real burst.
+// together. This is far above any real burst: a Matrix event that does not fit is
+// journaled and handled by a background pass, possibly after newer ones.
 const eventQueueCapacity = 20_000
 
 // taskLane is the list of tasks waiting for one worker. It grows as needed: a
@@ -140,6 +140,16 @@ func (q *EventQueue) Stop() {
 	// Workers finish the task they are running; queued tasks stay journaled (see inbox.go)
 	q.wg.Wait()
 	q.logger.LogInfo("Event queue stopped")
+}
+
+// Stopping tells whether the queue is shutting down.
+func (q *EventQueue) Stopping() bool {
+	select {
+	case <-q.stopChan:
+		return true
+	default:
+		return false
+	}
 }
 
 // Enqueue adds a task to the queue

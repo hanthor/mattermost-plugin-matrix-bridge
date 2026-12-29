@@ -151,7 +151,7 @@ func (c *Client) withRetry(requestFunc func() (*http.Response, error), operation
 				if lastErr != nil {
 					return nil, errors.Wrapf(lastErr, "request failed after %d retries", config.MaxRetries)
 				}
-				return nil, errors.Errorf("request failed with status %d after %d retries", lastStatusCode, config.MaxRetries)
+				return nil, errors.Wrapf(&Error{StatusCode: lastStatusCode, ErrCode: "UNKNOWN"}, "request failed after %d retries", config.MaxRetries)
 			}
 
 			// Not retriable but not max retries - return as-is
@@ -178,7 +178,7 @@ func (c *Client) withRetry(requestFunc func() (*http.Response, error), operation
 	if lastErr != nil {
 		return nil, errors.Wrapf(lastErr, "request failed after %d retries", config.MaxRetries)
 	}
-	return nil, errors.Errorf("request failed with status %d after %d retries", lastStatusCode, config.MaxRetries)
+	return nil, errors.Wrapf(&Error{StatusCode: lastStatusCode, ErrCode: "UNKNOWN"}, "request failed after %d retries", config.MaxRetries)
 }
 
 // getRetryConfig returns the retry configuration for this client

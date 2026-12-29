@@ -41,7 +41,9 @@ type fakeSynapse struct {
 	invites      []string
 	uploads      []string
 	createdRooms []map[string]any
-	down         bool // the homeserver answers 503 to message sends
+	down         bool            // the homeserver answers 503 to message sends
+	unreachable  bool            // the homeserver answers 503 to everything
+	refused      map[string]bool // message texts the homeserver refuses
 	// doctor endpoints
 	whoami      string
 	pingFails   bool
@@ -101,12 +103,19 @@ func newFakeSynapse(t *testing.T, natives ...string) *fakeSynapse {
 			_ = json.Unmarshal(body, &req)
 			f.passwords[strings.TrimPrefix(r.URL.Path, "/_synapse/admin/v2/users/")], _ = req["password"].(string)
 			_, _ = w.Write([]byte(`{}`))
+		case f.unreachable:
+			w.WriteHeader(http.StatusServiceUnavailable)
 		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/send/m.room.message/") && f.down:
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = w.Write([]byte(`{"errcode":"M_UNKNOWN","error":"down"}`))
 		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/send/m.room.message/"):
 			var content map[string]any
 			_ = json.Unmarshal(body, &content)
+			if f.refused[fmt.Sprint(content["body"])] {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"errcode":"M_FORBIDDEN","error":"no"}`))
+				return
+			}
 			f.sent = append(f.sent, fakeSent{
 				Room: roomFromPath(r.URL.Path), UserID: r.URL.Query().Get("user_id"), TS: r.URL.Query().Get("ts"),
 				Body: fmt.Sprint(content["body"]), Content: content,
@@ -588,6 +597,12 @@ func TestCutoverFreezesAccounts(t *testing.T) {
 	assert.Contains(t, err.Error(), "cut-over")
 	assert.Equal(t, []string{"ada"}, hs.created)
 	assert.True(t, p.MirrorStatus().Cutover)
+}
+
+func (f *fakeSynapse) setUnreachable(unreachable bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.unreachable = unreachable
 }
 
 func (f *fakeSynapse) setDown(down bool) {

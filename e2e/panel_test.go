@@ -52,8 +52,13 @@ func TestBridgePanelAPI(t *testing.T) {
 	})
 
 	t.Run("a person sees their own account", func(t *testing.T) {
-		status, me := pluginAPI(t, h, carolClient, http.MethodGet, "/me")
-		require.Equal(t, http.StatusOK, status, me)
+		// Carol's Matrix account is made in the background when she joins the channel.
+		var me map[string]any
+		WaitFor(t, bridgeTimeout, "Carol's Matrix account", func() bool {
+			var status int
+			status, me = pluginAPI(t, h, carolClient, http.MethodGet, "/me")
+			return status == http.StatusOK && me["matrix_user_id"] != ""
+		})
 		assert.Equal(t, "ghost", me["mode"])
 		assert.Equal(t, true, me["enabled"])
 		assert.Equal(t, h.BridgeBotUserID(), me["bot_user"])
