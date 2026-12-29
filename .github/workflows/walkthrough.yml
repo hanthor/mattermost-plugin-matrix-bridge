@@ -3,7 +3,7 @@ on:
   push:
     branches:
       - master
-    # Merging this workflow's own pull request must not open the next one.
+    # Nothing to check when only the screenshots change.
     paths-ignore:
       - 'docs/walkthrough/**'
   pull_request:
@@ -14,7 +14,8 @@ on:
       - '.github/workflows/walkthrough.yml'
   workflow_dispatch:
   schedule:
-    # Weekly, so the screenshots keep tracking the latest Mattermost and Element releases.
+    # Weekly, with the latest Mattermost and Element releases. Only this run (and one
+    # started by hand) opens a pull request; the others check that the tutorial works.
     - cron: '17 6 * * 1'
 
 permissions:
@@ -80,7 +81,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Open a pull request with refreshed screenshots
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         uses: peter-evans/create-pull-request@v7
         with:
           commit-message: 'docs: refresh walkthrough screenshots'
